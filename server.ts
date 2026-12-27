@@ -105,7 +105,7 @@ function sanitizeNormativaHtmlServer(rawHtml: string): string {
   return s.trim();
 }
 
-const GAS_FILES = ['appsscript.json', 'Código.gs', 'CroquisArea.gs', 'Index.html', 'README.md'] as const;
+const GAS_FILES = ['appsscript.json', 'Código.gs', 'CroquisArea.gs', 'AppMovilPuente.gs', 'Index.html', 'README.md'] as const;
 
 const PREVIEW_SHIM = `<script>
 (function () {
@@ -914,7 +914,7 @@ const PREVIEW_SHIM = `<script>
       accessLogs: db.accessLogs,
       postgresConfig: db.postgresConfig,
       portalExecUrl: '',
-      mobileVerifyConfig: db.mobileVerifyConfig || { enableGmailVerify: true, enableGoogleChatVerify: false, hasGoogleChatWebhook: false, googleChatWebhookMasked: '', smsConfigured: false },
+      mobileVerifyConfig: db.mobileVerifyConfig || { enableGmailVerify: true, enableGoogleChatVerify: false, hasGoogleChatWebhook: false, googleChatWebhookMasked: '', launcherAppUrl: '', mobileBridgeUrl: '', smsConfigured: false },
       matrixOriginInfo: {
         sourceAccount: 'hceumc@gmail.com',
         isMatrixSession: true,
@@ -2592,6 +2592,7 @@ async function startServer() {
     enableGoogleChatVerify: Boolean(process.env.GOOGLE_CHAT_VERIFY_WEBHOOK_URL),
     googleChatWebhookUrl: String(process.env.GOOGLE_CHAT_VERIFY_WEBHOOK_URL || '').trim(),
     launcherAppUrl: String(process.env.LAUNCHER_APP_URL || '').trim(),
+    mobileBridgeUrl: String(process.env.MOBILE_BRIDGE_URL || '').trim(),
   };
   const previewAuthorizedEmails = new Set<string>([
     'hceumc@gmail.com',
@@ -2599,6 +2600,15 @@ async function startServer() {
     'smendoza@hce.com.ve',
     'rquintero@hce.com.ve',
     'mflores@hce.com.ve',
+    'greymolinaro@gmail.com',
+  ]);
+  const previewStaffNames = new Map<string, string>([
+    ['hceumc@gmail.com', 'Jefatura Médica'],
+    ['avargas@hce.com.ve', 'Dr. Alejandro Vargas'],
+    ['smendoza@hce.com.ve', 'Dra. Sofía Mendoza'],
+    ['rquintero@hce.com.ve', 'Dr. Ricardo Quintero'],
+    ['mflores@hce.com.ve', 'Lcda. María Flores'],
+    ['greymolinaro@gmail.com', 'Grey Molinaro'],
   ]);
   const isSafeGoogleChatWebhookUrlServer = (rawUrl: string): boolean => {
     const s = String(rawUrl || '').trim();
@@ -2617,6 +2627,7 @@ async function startServer() {
     hasGoogleChatWebhook: Boolean(previewMobileVerify.googleChatWebhookUrl && isSafeHttpsWebhookUrlServer(previewMobileVerify.googleChatWebhookUrl)),
     googleChatWebhookMasked: previewMobileVerify.googleChatWebhookUrl ? maskGoogleChatWebhookServer(previewMobileVerify.googleChatWebhookUrl) : '',
     launcherAppUrl: previewMobileVerify.launcherAppUrl && isSafeHttpsWebhookUrlServer(previewMobileVerify.launcherAppUrl) ? previewMobileVerify.launcherAppUrl : '',
+    mobileBridgeUrl: previewMobileVerify.mobileBridgeUrl && isSafeHttpsWebhookUrlServer(previewMobileVerify.mobileBridgeUrl) ? previewMobileVerify.mobileBridgeUrl : '',
     smsConfigured: Boolean(String(process.env.SMS_VERIFY_WEBHOOK_URL || '').trim()),
   });
 
@@ -2649,6 +2660,17 @@ async function startServer() {
         previewMobileVerify.launcherAppUrl = nextLauncher;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(body, 'mobileBridgeUrl')) {
+      const nextBridge = String(body.mobileBridgeUrl || '').trim();
+      if (!nextBridge) {
+        previewMobileVerify.mobileBridgeUrl = '';
+      } else if (!isSafeHttpsWebhookUrlServer(nextBridge)) {
+        res.status(400).json({ ok: false, error: 'La URL Puente debe iniciar con https://...' });
+        return;
+      } else {
+        previewMobileVerify.mobileBridgeUrl = nextBridge;
+      }
+    }
     previewMobileVerify.enableGmailVerify = body.enableGmailVerify !== false;
     previewMobileVerify.enableGoogleChatVerify = Boolean(body.enableGoogleChatVerify);
     res.json({ ok: true, config: getMobileVerifyClientConfig() });
@@ -2670,7 +2692,10 @@ async function startServer() {
     }
     const base = previewMobileVerify.launcherAppUrl || `${String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim()}://${String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').split(',')[0].trim()}`;
     const sep = base.includes('?') ? '&' : '?';
-    const installUrl = `${base}${sep}launcher=1&unit=${encodeURIComponent(unitCode)}&mode=${encodeURIComponent(badgeMode)}&email=${encodeURIComponent(recipientEmail)}`;
+    let installUrl = `${base}${sep}launcher=1&unit=${encodeURIComponent(unitCode)}&mode=${encodeURIComponent(badgeMode)}&email=${encodeURIComponent(recipientEmail)}`;
+    if (previewMobileVerify.mobileBridgeUrl) {
+      installUrl += `&api=${encodeURIComponent(previewMobileVerify.mobileBridgeUrl)}`;
+    }
     res.json({
       ok: true,
       recipientEmail,
@@ -3191,8 +3216,13 @@ async function startServer() {
     purgeExpiredVerifyChallenges();
     const unit = normalizeUnitCode(req.query.unit);
     const mode = String(req.query.mode || 'total').toLowerCase() === 'doctor' ? 'doctor' : 'total';
-    const email = String(req.query.email || '').trim().toLowerCase();
-    const doctorName = String(req.query.doctorName || '').trim().toLowerCase();
+    const rawEmailInput = String(req.query.email || '').trim().toLowerCase();
+    const resolvedEmail = rawEmailInput.includes('@')
+      ? rawEmailInput
+      : Array.from(previewAuthorizedEmails).find((e) => e.split('@')[0] === rawEmailInput) || rawEmailInput;
+    const email = resolvedEmail;
+    const resolvedName = previewStaffNames.get(resolvedEmail) || (resolvedEmail ? resolvedEmail.split('@')[0] : '');
+    const doctorName = String(req.query.doctorName || resolvedName || '').trim().toLowerCase();
     const now = Date.now();
 
     const unitPatients = launcherPatients.filter((p) => p.unit === unit);
@@ -3246,9 +3276,12 @@ async function startServer() {
 
     res.json({
       ok: true,
+      authorized: true,
       unit,
       mode,
       email,
+      resolvedEmail,
+      resolvedName,
       totalPatients,
       doctorPatients: myPatientsCount,
       activeBadgeCount,

@@ -32,6 +32,7 @@ const TABS = {
   ACCESS_LOG: 'Access_Logs',
   NORMATIVA_DOCS: 'Normativa_Docs',
   STATS: 'Estadisticas',
+  VERIFY_CHALLENGES: 'Verify_Challenges',
 };
 
 const LEGACY_CONFIG_TAB_NAME_ = 'Config';
@@ -778,6 +779,14 @@ function ensureDatabaseReady_(forceVerify) {
           'id', 'title', 'category', 'audience', 'summary', 'keywords',
           'sourceFileName', 'htmlContent', 'createdByEmail', 'createdByName',
           'createdAt', 'status',
+        ],
+        rows: [],
+      },
+      {
+        name: TABS.VERIFY_CHALLENGES,
+        headers: [
+          'challengeId', 'email', 'code', 'deviceInfo', 'networkLabel',
+          'status', 'attempts', 'createdAt', 'expiresAt', 'respondedAt',
         ],
         rows: [],
       },
@@ -7398,6 +7407,7 @@ function getMobileVerifyConfigSafe_() {
     const gmailRaw = props.getProperty('VERIFY_GMAIL_ENABLED');
     const chatRaw = props.getProperty('VERIFY_GOOGLE_CHAT_ENABLED');
     const launcherUrl = String(props.getProperty('LAUNCHER_APP_URL') || '').trim();
+    const bridgeUrl = String(props.getProperty('MOBILE_BRIDGE_URL') || '').trim();
     const hasChat = Boolean(chatUrl && isSafeHttpsWebhookUrl_(chatUrl));
     return {
       enableGmailVerify: gmailRaw === null ? true : String(gmailRaw) !== 'false',
@@ -7405,6 +7415,7 @@ function getMobileVerifyConfigSafe_() {
       hasGoogleChatWebhook: hasChat,
       googleChatWebhookMasked: hasChat ? maskWebhookUrl_(chatUrl) : '',
       launcherAppUrl: isSafeHttpsWebhookUrl_(launcherUrl) ? launcherUrl : '',
+      mobileBridgeUrl: isSafeHttpsWebhookUrl_(bridgeUrl) ? bridgeUrl : '',
       smsConfigured: Boolean(String(props.getProperty('SMS_VERIFY_WEBHOOK_URL') || '').trim()),
     };
   } catch (e) {
@@ -7414,6 +7425,7 @@ function getMobileVerifyConfigSafe_() {
       hasGoogleChatWebhook: false,
       googleChatWebhookMasked: '',
       launcherAppUrl: '',
+      mobileBridgeUrl: '',
       smsConfigured: false,
     };
   }
@@ -7448,6 +7460,18 @@ function updateMobileVerifyConfig(cfg) {
         throw new Error('La URL de la App Móvil debe ser un enlace HTTPS válido (ej. https://tuusuario.github.io/hce-movil/).');
       }
       props.setProperty('LAUNCHER_APP_URL', newLauncherUrl);
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(c, 'mobileBridgeUrl')) {
+    const newBridgeUrl = String(c.mobileBridgeUrl || '').trim();
+    if (!newBridgeUrl) {
+      props.deleteProperty('MOBILE_BRIDGE_URL');
+    } else {
+      if (!isSafeHttpsWebhookUrl_(newBridgeUrl)) {
+        throw new Error('La URL Puente App Móvil debe ser un enlace HTTPS válido (/exec de AppMovilPuente.gs).');
+      }
+      props.setProperty('MOBILE_BRIDGE_URL', newBridgeUrl);
     }
   }
 
@@ -7577,9 +7601,12 @@ function createSessionVerifyChallenge(deviceInfo) {
   let chatConfigured = verifyCfg.hasGoogleChatWebhook;
   const props = PropertiesService.getScriptProperties();
 
-  // Registrar el ID de desafío activo en índice corto para que la App Móvil lo consulte (sin exponer el código secreto)
+  // Registrar el ID de desafío activo en índice corto + pestaña compartida Verify_Challenges (para AppMovilPuente.gs)
   try {
     addPendingVerifyIndex_(challengeId, email, rec.deviceInfo, 'Red hospitalaria / externa', rec.createdAt, rec.expiresAt);
+  } catch (e) {}
+  try {
+    writeVerifyChallengeToSheet_(rec, 'Red hospitalaria / externa');
   } catch (e) {}
 
   // 1) Canal nativo Google API (Gmail / MailApp) con botones de acción directa (sin visor web intermedio)
@@ -7714,13 +7741,95 @@ function createSessionVerifyChallenge(deviceInfo) {
   };
 }
 
+function ensureVerifyChallengesSheet_() {
+  const ss = getSpreadsheet_();
+  let sheet = ss.getSheetByName(TABS.VERIFY_CHALLENGES);
+  const headers = ['challengeId', 'email', 'code', 'deviceInfo', 'networkLabel', 'status', 'attempts', 'createdAt', 'expiresAt', 'respondedAt'];
+  if (!sheet) {
+    sheet = ss.insertSheet(TABS.VERIFY_CHALLENGES);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+  }
+  return sheet;
+}
+
+function writeVerifyChallengeToSheet_(rec, networkLabel) {
+  const sheet = ensureVerifyChallengesSheet_();
+  // Limpiar registros viejos si hay muchos para mantener la hoja ligera
+  try {
+    if (sheet.getLastRow() > 60) {
+      const vals = sheet.getDataRange().getValues();
+      const hdrs = vals[0];
+      const expCol = hdrs.indexOf('expiresAt');
+      const now = Date.now();
+      for (let r = vals.length - 1; r >= 1; r--) {
+        const expMs = new Date(vals[r][expCol] || 0).getTime();
+        if (!expMs || expMs + 3600000 < now) {
+          sheet.deleteRow(r + 1);
+        }
+      }
+    }
+  } catch (e) {}
+  sheet.appendRow([
+    rec.challengeId,
+    rec.email,
+    rec.code,
+    rec.deviceInfo,
+    networkLabel || 'Red hospitalaria / externa',
+    rec.status || 'pending',
+    Number(rec.attempts || 0),
+    rec.createdAt,
+    rec.expiresAt,
+    rec.respondedAt || '',
+  ]);
+  SpreadsheetApp.flush();
+}
+
+function readVerifyChallengeFromSheet_(challengeId) {
+  const sheet = getSpreadsheet_().getSheetByName(TABS.VERIFY_CHALLENGES);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const vals = sheet.getDataRange().getValues();
+  const hdrs = vals[0].map(function (h) { return String(h || '').trim(); });
+  const idCol = hdrs.indexOf('challengeId');
+  if (idCol === -1) return null;
+  for (let r = vals.length - 1; r >= 1; r--) {
+    if (String(vals[r][idCol] || '').trim() !== challengeId) continue;
+    const obj = {};
+    for (let c = 0; c < hdrs.length; c++) {
+      const v = vals[r][c];
+      obj[hdrs[c]] = v instanceof Date ? v.toISOString() : v;
+    }
+    return obj;
+  }
+  return null;
+}
+
+function syncVerifyChallengeStatusToSheet_(challengeId, patch) {
+  try {
+    updateRowByKey_(TABS.VERIFY_CHALLENGES, 'challengeId', challengeId, patch);
+  } catch (e) {}
+}
+
 function checkSessionVerifyChallenge(challengeId) {
   const cleanId = String(challengeId || '').trim();
   if (!cleanId) return { status: 'expired' };
+
+  let rec = null;
+  const sheetRec = readVerifyChallengeFromSheet_(cleanId);
   const raw = CacheService.getScriptCache().get(VERIFY_CHALLENGE_PREFIX_ + cleanId);
-  if (!raw) return { status: 'expired' };
+  let cacheRec = null;
+  if (raw) {
+    try { cacheRec = JSON.parse(raw); } catch (e) { cacheRec = null; }
+  }
+  // Priorizar estado actualizado desde la hoja compartida (AppMovilPuente.gs puede aprobar o denegar allí)
+  if (sheetRec && sheetRec.status && sheetRec.status !== 'pending') {
+    rec = sheetRec;
+  } else {
+    rec = cacheRec || sheetRec;
+  }
+  if (!rec) return { status: 'expired' };
   try {
-    const rec = JSON.parse(raw);
     if (new Date(rec.expiresAt).getTime() < Date.now()) {
       return { status: 'expired' };
     }
@@ -7745,8 +7854,8 @@ function respondSessionVerifyChallenge(challengeId, code, decision) {
   const cleanDecision = String(decision || '').trim().toLowerCase() === 'approve' ? 'approved' : 'denied';
   const sc = CacheService.getScriptCache();
   const raw = sc.get(VERIFY_CHALLENGE_PREFIX_ + cleanId);
-  if (!raw) throw new Error('La solicitud de verificación expiró o no existe.');
-  const rec = JSON.parse(raw);
+  const rec = raw ? JSON.parse(raw) : readVerifyChallengeFromSheet_(cleanId);
+  if (!rec) throw new Error('La solicitud de verificación expiró o no existe.');
   if (new Date(rec.expiresAt).getTime() < Date.now()) {
     throw new Error('La solicitud de verificación expiró.');
   }
@@ -7757,16 +7866,19 @@ function respondSessionVerifyChallenge(challengeId, code, decision) {
   if (attempts >= 5) {
     rec.status = 'expired';
     sc.put(VERIFY_CHALLENGE_PREFIX_ + cleanId, JSON.stringify(rec), 60);
+    syncVerifyChallengeStatusToSheet_(cleanId, { status: 'expired', attempts: attempts });
     throw new Error('Se superó el límite de intentos para este código.');
   }
   if (!safeStringsEqual_(String(rec.code || '').toUpperCase(), cleanCode)) {
     rec.attempts = attempts + 1;
     sc.put(VERIFY_CHALLENGE_PREFIX_ + cleanId, JSON.stringify(rec), VERIFY_CHALLENGE_TTL_SEC_);
+    syncVerifyChallengeStatusToSheet_(cleanId, { attempts: rec.attempts });
     throw new Error('El código de verificación no coincide.');
   }
   rec.status = cleanDecision;
   rec.respondedAt = new Date().toISOString();
   sc.put(VERIFY_CHALLENGE_PREFIX_ + cleanId, JSON.stringify(rec), 180);
+  syncVerifyChallengeStatusToSheet_(cleanId, { status: rec.status, respondedAt: rec.respondedAt });
   if (cleanDecision === 'approved') {
     try {
       const hash = fastHash_(rec.email);
@@ -7926,6 +8038,7 @@ function sendLauncherInstallLink(recipientEmail, unitCodeRaw, badgeModeRaw) {
 
   const verifyCfg = getMobileVerifyConfigSafe_();
   const execUrl = getPortalExecUrlSafe_();
+  const apiBridgeUrl = verifyCfg.mobileBridgeUrl || '';
   const baseLauncher = verifyCfg.launcherAppUrl || execUrl;
   if (!baseLauncher || !isSafeHttpsWebhookUrl_(baseLauncher)) {
     throw new Error('Configura primero la URL HTTPS de la App Móvil en Configuración → Verificación Móvil vía Google.');
@@ -7935,8 +8048,8 @@ function sendLauncherInstallLink(recipientEmail, unitCodeRaw, badgeModeRaw) {
   const badgeMode = String(badgeModeRaw || 'total').toLowerCase() === 'doctor' ? 'doctor' : 'total';
   const sep = baseLauncher.indexOf('?') === -1 ? '?' : '&';
   let installUrl = baseLauncher + sep + 'launcher=1&unit=' + encodeURIComponent(unitCode) + '&mode=' + encodeURIComponent(badgeMode) + '&email=' + encodeURIComponent(targetEmail);
-  if (verifyCfg.launcherAppUrl && execUrl) {
-    installUrl += '&api=' + encodeURIComponent(execUrl);
+  if (verifyCfg.launcherAppUrl && apiBridgeUrl) {
+    installUrl += '&api=' + encodeURIComponent(apiBridgeUrl);
   }
 
   const quota = typeof MailApp.getRemainingDailyQuota === 'function' ? MailApp.getRemainingDailyQuota() : 1;
@@ -7956,12 +8069,14 @@ function sendLauncherInstallLink(recipientEmail, unitCodeRaw, badgeModeRaw) {
         installUrl + '\n\n' +
         'En Android (Chrome): abre el enlace y pulsa "Instalar".\n' +
         'En iPhone (Safari): abre el enlace → Compartir → Agregar a pantalla de inicio.\n\n' +
+        (apiBridgeUrl ? '' : 'Nota para el administrador: recuerda desplegar AppMovilPuente.gs (Ejecutar como: Yo) y pegarlo en "URL Puente App Móvil" para conectar sin redirigir a Google.\n\n') +
         'Solo cuentas autorizadas en el portal pueden acceder y aprobar sesiones de escritorio.',
       htmlBody:
         '<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:22px;border:1px solid #CBD5E1;border-radius:12px;">' +
           '<h2 style="color:#0B2D52;margin:0 0 8px;">App Móvil HCE ' + escapeHtmlBasic_(unitCode) + '</h2>' +
           '<p style="color:#334155;font-size:14px;line-height:1.5;">Hola <strong>' + escapeHtmlBasic_(targetName) + '</strong>, este es tu enlace personal para instalar el acceso directo en Android o iPhone (sin tiendas ni costos).</p>' +
           '<a href="' + escapeHtmlBasic_(installUrl) + '" style="display:inline-block;background:#0D9488;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:700;margin:12px 0;">Abrir e instalar HCE ' + escapeHtmlBasic_(unitCode) + '</a>' +
+          '<p style="color:#334155;font-size:12px;">Correo vinculado: <strong>' + escapeHtmlBasic_(targetEmail) + '</strong></p>' +
           '<p style="color:#475569;font-size:12px;line-height:1.5;margin-top:8px;"><strong>Android (Chrome):</strong> pulsa <em>Instalar</em>.<br/><strong>iPhone (Safari):</strong> pulsa <em>Compartir</em> → <em>Agregar a pantalla de inicio</em>.</p>' +
           '<p style="color:#64748B;font-size:11px;margin-top:14px;">Enviado por ' + escapeHtmlBasic_(sender.email) + ' solo a usuarios autorizados del portal.</p>' +
         '</div>',
@@ -7979,22 +8094,64 @@ function sendLauncherInstallLink(recipientEmail, unitCodeRaw, badgeModeRaw) {
     ok: true,
     recipientEmail: targetEmail,
     unitCode: unitCode,
-    message: 'Enlace de instalación enviado a ' + maskEmailForDisplay_(targetEmail) + '.',
+    message: apiBridgeUrl
+      ? ('Enlace de instalación enviado a ' + maskEmailForDisplay_(targetEmail) + '.')
+      : ('Enlace enviado a ' + maskEmailForDisplay_(targetEmail) + '. Falta pegar la URL de AppMovilPuente.gs en Configuración.'),
   };
 }
 
 function getLauncherSummaryPublic_(params) {
   const unit = String((params && params.unit) || 'UTI').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'UTI';
   const mode = String((params && params.mode) || 'total').toLowerCase() === 'doctor' ? 'doctor' : 'total';
-  const email = String((params && params.email) || '').trim().toLowerCase();
-  const doctorName = String((params && params.doctorName) || '').trim().toLowerCase();
+  const rawIdentifier = String((params && params.email) || '').trim().toLowerCase();
+  const clientDoctorName = String((params && params.doctorName) || '').trim().toLowerCase();
+
+  let staffRows = [];
+  try { staffRows = readTabObjects_(TABS.STAFF) || []; } catch (e) {}
+  let matchedStaff = null;
+  if (rawIdentifier) {
+    if (rawIdentifier.indexOf('@') !== -1) {
+      matchedStaff = staffRows.find(function (u) { return emailsEquivalent_(u.email, rawIdentifier); }) || null;
+    } else {
+      const noDots = rawIdentifier.replace(/\./g, '');
+      matchedStaff = staffRows.find(function (u) {
+        const em = extractCleanEmail_(u.email);
+        return em && em.split('@')[0].replace(/\./g, '') === noDots;
+      }) || null;
+    }
+  }
+  const resolvedEmail = (matchedStaff && extractCleanEmail_(matchedStaff.email)) || rawIdentifier;
+  const isBoot = Boolean(resolvedEmail && emailsEquivalent_(resolvedEmail, CONFIG.BOOTSTRAP_ADMIN_EMAIL));
+  const authorized = Boolean(rawIdentifier && (isBoot || isAuthorizedStaffRecord_(matchedStaff)));
+  const resolvedName = (matchedStaff && matchedStaff.displayName)
+    ? String(matchedStaff.displayName)
+    : (isBoot ? 'Jefatura Médica' : (resolvedEmail ? resolvedEmail.split('@')[0] : ''));
+  const resolvedRole = isBoot ? 'admin' : String((matchedStaff && matchedStaff.role) || (authorized ? 'doctor' : 'pending'));
+
+  if (!rawIdentifier) {
+    return {
+      ok: false,
+      authorized: false,
+      code: 'MISSING_EMAIL',
+      error: 'Vincula tu correo autorizado para consultar la unidad.',
+    };
+  }
+  if (!authorized) {
+    return {
+      ok: false,
+      authorized: false,
+      code: 'UNAUTHORIZED',
+      error: 'El usuario "' + rawIdentifier + '" no está autorizado en Staff_Users (RBAC) del portal.',
+    };
+  }
 
   let allPatients = [];
   let allMessages = [];
   let allAlerts = [];
   try {
     allPatients = (readTabObjects_(TABS.PATIENTS) || []).filter(function (p) {
-      return String(p.status || 'active').toLowerCase() === 'active';
+      const st = String(p.status || '').trim().toLowerCase();
+      return st === 'active' || st === 'activo' || (!st && !p.dischargedAt);
     });
   } catch (e) {}
   try {
@@ -8004,11 +8161,14 @@ function getLauncherSummaryPublic_(params) {
     allAlerts = readTabObjects_(TABS.ALERTS) || [];
   } catch (e) {}
 
+  const resolvedNameLow = resolvedName.toLowerCase().replace(/\b(dr|dra|med|lic|lcda|lcdo)\.?\s+/g, '').trim();
   const doctorPatients = allPatients.filter(function (p) {
-    if (!email && !doctorName) return false;
     const att = String(p.attendingDoctor || '').toLowerCase();
     const trJson = String(p.treatingDoctorsJson || '').toLowerCase();
-    return Boolean((email && trJson.indexOf(email) !== -1) || (doctorName && (att.indexOf(doctorName) !== -1 || trJson.indexOf(doctorName) !== -1)));
+    if (resolvedEmail && trJson.indexOf(resolvedEmail) !== -1) return true;
+    if (resolvedNameLow && resolvedNameLow.length >= 3 && (att.indexOf(resolvedNameLow) !== -1 || trJson.indexOf(resolvedNameLow) !== -1)) return true;
+    if (clientDoctorName && clientDoctorName.length >= 3 && (att.indexOf(clientDoctorName) !== -1 || trJson.indexOf(clientDoctorName) !== -1)) return true;
+    return false;
   });
 
   const sortedMsgs = allMessages.slice().sort(function (a, b) {
@@ -8041,14 +8201,18 @@ function getLauncherSummaryPublic_(params) {
     };
   });
 
-  const pendingResp = getVerifyPendingPublic_(email);
+  const pendingResp = getVerifyPendingPublic_(resolvedEmail);
   const chosenList = mode === 'doctor' ? doctorPatients : allPatients;
 
   return {
     ok: true,
+    authorized: true,
     unit: unit,
     mode: mode,
-    email: email,
+    email: resolvedEmail,
+    resolvedEmail: resolvedEmail,
+    resolvedName: resolvedName,
+    resolvedRole: resolvedRole,
     totalPatients: allPatients.length,
     doctorPatients: doctorPatients.length,
     activeBadgeCount: mode === 'doctor' ? doctorPatients.length : allPatients.length,

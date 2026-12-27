@@ -181,7 +181,11 @@ export function updateDynamicManifestLink(
   mode: 'total' | 'doctor',
   isStaticMode = false
 ) {
-  if (typeof document === 'undefined' || isStaticMode) return;
+  if (typeof document === 'undefined' || typeof window === 'undefined' || isStaticMode) return;
+  const host = window.location.hostname.toLowerCase();
+  const isPreview =
+    host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app');
+  if (!isPreview) return;
   const href = `/api/launcher/manifest.webmanifest?unit=${encodeURIComponent(unitCode)}&name=${encodeURIComponent(unitName)}&mode=${encodeURIComponent(mode)}`;
   let link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
   if (!link) {

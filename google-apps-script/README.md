@@ -15,4 +15,9 @@
 15. Haz clic en **Implementar → Gestionar implementaciones → Aplicación web** (autorizando los permisos de Sheets, Calendar, Groups, People API, **envío de correo Gmail (`script.send_mail`)** y Google Drive). Si ya existía una implementación previa, elige **Editar → Nueva versión** para que Google solicite el permiso de correo:
    - **Ejecutar como:** `Usuario que accede a la aplicación web` *(indispensable para que `Session.getActiveUser().getEmail()` y `GroupsApp.getGroups()` identifiquen a cada médico/enfermera).*
    - **Quién tiene acceso:** `Cualquier usuario` (o tu organización de Google Workspace).
-16. Ingresa con `hceumc@gmail.com`, entra a **Configuración y RBAC** y personaliza el **nombre del centro, área, paleta de colores, logotipo/carrusel en Google Drive, calendarios de guardia y Google Groups**.
+16. **Conectar la App Móvil gratuita (Android y iOS en GitHub Pages):**
+   - Abre la hoja de cálculo `HCE_UTI_Base_Datos` → **Extensiones → Apps Script**.
+   - Pega el contenido de `/google-apps-script/AppMovilPuente.gs` e impleméntalo como Aplicación Web con **Ejecutar como: `Yo`** y **Quién tiene acceso: `Cualquier usuario`**.
+   - Copia esa URL `/exec` y pégala en **Configuración → Verificación Móvil vía Google → URL Puente AppMovilPuente.gs** (junto con la URL pública de GitHub Pages en *URL App Móvil gratuita*).
+17. Ingresa con `hceumc@gmail.com`, entra a **Configuración y RBAC** y personaliza el **nombre del centro, área, paleta de colores, logotipo/carrusel en Google Drive, calendarios de guardia y Google Groups**.
+

@@ -3,11 +3,12 @@ import { BookOpen, Check, Code2, Copy, Download, ExternalLink, Eye, FileCode2, S
 import { InstitutionalDocument } from './components/InstitutionalDocument';
 import { MobileLauncherApp } from './components/launcher/MobileLauncherApp';
 
-type GasFileName = 'Código.gs' | 'CroquisArea.gs' | 'Index.html' | 'appsscript.json' | 'README.md';
+type GasFileName = 'Código.gs' | 'CroquisArea.gs' | 'AppMovilPuente.gs' | 'Index.html' | 'appsscript.json' | 'README.md';
 
 const FILE_LIST: Array<{ name: GasFileName; desc: string }> = [
   { name: 'Código.gs', desc: 'Backend Sheets + CacheService 3s + Google Groups + Calendar + People API' },
   { name: 'CroquisArea.gs', desc: 'Módulo independiente (.gs) para croquis interactivo del área y persistencia' },
+  { name: 'AppMovilPuente.gs', desc: 'Puente JSON para la App Móvil Android/iOS (Ejecutar como: Yo + Cualquier usuario)' },
   { name: 'Index.html', desc: 'Interfaz clínica UTI completa (sondeo cada 3s)' },
   { name: 'appsscript.json', desc: 'Manifiesto OAuth y servicio avanzado People API' },
   { name: 'README.md', desc: 'Guía rápida de implementación en script.google.com' },
@@ -16,14 +17,27 @@ const FILE_LIST: Array<{ name: GasFileName; desc: string }> = [
 const TARGET_EXEC_URL =
   'https://script.google.com/macros/s/AKfycbwAD-o41P-omlKFHjyuR9WzgDMP5AGkcck5ljNogV64SOrk6svavGqDbF539HL-UsIx/exec';
 
+const BASE_ASSET =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+  '/';
+
+function isPreviewServerHost(): boolean {
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app');
+}
+
 export default function App() {
   const [isLauncherUrl] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
+    if (params.get('workbench') === '1') return false;
     return (
       params.get('launcher') === '1' ||
-      window.location.pathname === '/launcher' ||
-      window.location.pathname === '/app'
+      window.location.pathname.endsWith('/launcher') ||
+      window.location.pathname.endsWith('/app') ||
+      !isPreviewServerHost()
     );
   });
   const [activeTab, setActiveTab] = useState<'doc' | 'preview' | 'code' | 'launcher'>('doc');
@@ -70,7 +84,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <div className="bg-white rounded-lg p-1 shrink-0 shadow-sm">
               <img
-                src="/assets/aistudio/IMG_1890_49092bc7.jpg"
+                src={`${BASE_ASSET}assets/aistudio/IMG_1890_49092bc7.jpg`}
                 alt="Hospital de Clínicas del Este"
                 className="w-9 h-9 object-contain"
               />

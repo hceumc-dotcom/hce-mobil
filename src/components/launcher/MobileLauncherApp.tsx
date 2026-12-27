@@ -42,6 +42,79 @@ const STORAGE_KEY = 'hce_mobile_launcher_config_v1';
 const TARGET_EXEC_URL =
   'https://script.google.com/macros/s/AKfycbwAD-o41P-omlKFHjyuR9WzgDMP5AGkcck5ljNogV64SOrk6svavGqDbF539HL-UsIx/exec';
 
+const ENV_VARS =
+  (import.meta as ImportMeta & { env?: Record<string, string> }).env || {};
+
+function isExpressPreviewHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app');
+}
+
+function safeHttpsUrl(raw: string | null | undefined): string {
+  const trimmed = String(raw || '').trim();
+  return /^https:\/\//i.test(trimmed) ? trimmed : '';
+}
+
+function parseInvitationLinkOrParams(rawUrl: string): Partial<LauncherConfig> | null {
+  try {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return null;
+    const normalized = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : trimmed.includes('?')
+      ? `https://hce.local/${trimmed.slice(trimmed.indexOf('?'))}`
+      : `https://hce.local/?${trimmed}`;
+    const u = new URL(normalized);
+    const p = u.searchParams;
+    const patch: Partial<LauncherConfig> = {};
+    const unit = p.get('unit');
+    if (unit) {
+      const cleanUnit = unit.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      if (cleanUnit) {
+        patch.unitCode = cleanUnit;
+        const matched = UNIT_PRESETS.find((pr) => pr.code === cleanUnit);
+        if (matched) patch.unitName = matched.name;
+      }
+    }
+    const mode = p.get('mode');
+    if (mode === 'doctor' || mode === 'total') {
+      patch.badgeMode = mode;
+    }
+    const email = p.get('email');
+    if (email && email.trim()) {
+      patch.userEmail = email.trim().toLowerCase();
+    }
+    const api = safeHttpsUrl(p.get('api') || p.get('bridge'));
+    if (api) {
+      patch.gasApiUrl = api;
+    }
+    return Object.keys(patch).length > 0 ? patch : null;
+  } catch {
+    return null;
+  }
+}
+
+async function parseSafeJsonResponse<T>(res: Response, useGas: boolean): Promise<T> {
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    if (useGas) {
+      throw new Error(
+        'El enlace /exec de Apps Script devolvió una página HTML de Google (no JSON). Asegúrate de pegar la URL de AppMovilPuente.gs implementada con "Ejecutar como: Yo" y "Quién tiene acceso: Cualquier usuario".'
+      );
+    }
+    throw new Error(
+      'Este alojamiento estático no tiene servidor /api propio. Vincula la URL /exec de AppMovilPuente.gs para consultar pacientes y autorizaciones.'
+    );
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new Error('La respuesta del servidor no tiene formato JSON válido.');
+  }
+}
+
 function loadInitialConfig(): LauncherConfig {
   let saved: Partial<LauncherConfig> = {};
   try {
@@ -57,20 +130,24 @@ function loadInitialConfig(): LauncherConfig {
   const urlUnit = params.get('unit');
   const urlMode = params.get('mode');
   const urlEmail = params.get('email');
-  const urlApi = params.get('api');
-  const envApi = (import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_GAS_API_URL || '';
+  const urlApi = params.get('api') || params.get('bridge');
+  const envApi = ENV_VARS.VITE_GAS_BRIDGE_URL || ENV_VARS.VITE_GAS_API_URL || '';
   const normalizedUnit = urlUnit
     ? urlUnit.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)
     : undefined;
   const matchedPreset = normalizedUnit
     ? UNIT_PRESETS.find((p) => p.code === normalizedUnit)
     : undefined;
-  const safeApiUrl = (raw: string | null | undefined): string => {
-    const trimmed = String(raw || '').trim();
-    return /^https:\/\//i.test(trimmed) ? trimmed : '';
-  };
 
-  return {
+  const isPreview = isExpressPreviewHost();
+  const cleanUrlEmail = (urlEmail || '').trim().toLowerCase();
+  const savedEmail = String(saved.userEmail || '').trim().toLowerCase();
+  const effectiveEmail =
+    cleanUrlEmail ||
+    savedEmail ||
+    (isPreview ? 'hceumc@gmail.com' : '');
+
+  const next: LauncherConfig = {
     ...DEFAULT_LAUNCHER_CONFIG,
     ...saved,
     unitCode: normalizedUnit || saved.unitCode || DEFAULT_LAUNCHER_CONFIG.unitCode,
@@ -80,12 +157,22 @@ function loadInitialConfig(): LauncherConfig {
       urlMode === 'doctor' || urlMode === 'total'
         ? urlMode
         : saved.badgeMode || DEFAULT_LAUNCHER_CONFIG.badgeMode,
-    userEmail:
-      (urlEmail && urlEmail.includes('@') ? urlEmail.trim().toLowerCase() : '') ||
-      saved.userEmail ||
-      DEFAULT_LAUNCHER_CONFIG.userEmail,
-    gasApiUrl: safeApiUrl(urlApi) || safeApiUrl(saved.gasApiUrl) || safeApiUrl(envApi),
+    userEmail: effectiveEmail,
+    userName:
+      saved.userName ||
+      (effectiveEmail === 'hceumc@gmail.com' ? 'Jefatura Médica' : ''),
+    gasApiUrl: safeHttpsUrl(urlApi) || safeHttpsUrl(saved.gasApiUrl) || safeHttpsUrl(envApi),
   };
+
+  if (cleanUrlEmail || urlApi || urlUnit || urlMode) {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignorar errores de cuota de almacenamiento
+    }
+  }
+
+  return next;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -150,6 +237,12 @@ export function MobileLauncherApp({
   const [dismissedPopupIds, setDismissedPopupIds] = useState<Record<string, boolean>>({});
   const prevPendingIdsRef = useRef<Set<string>>(new Set());
 
+  // Estado de vinculación inicial para teléfonos instalados (Android/iOS PWA)
+  const [linkPasteInput, setLinkPasteInput] = useState<string>('');
+  const [linkEmailDraft, setLinkEmailDraft] = useState<string>(() => config.userEmail || '');
+  const [linkApiDraft, setLinkApiDraft] = useState<string>(() => config.gasApiUrl || '');
+  const [linkFeedback, setLinkFeedback] = useState<string>('');
+
   const saveConfig = useCallback((patch: Partial<LauncherConfig>) => {
     setConfig((prev) => {
       const next: LauncherConfig = { ...prev, ...patch };
@@ -204,8 +297,18 @@ export function MobileLauncherApp({
     [config.unitCode]
   );
 
+  const isStaticHost = !isExpressPreviewHost();
+  const hasGasApi = /^https:\/\//i.test(config.gasApiUrl || '');
+  const needsLinking = !config.userEmail.trim() || (isStaticHost && !hasGasApi);
+
   const fetchSummary = useCallback(
     async (silent = false) => {
+      if (needsLinking) {
+        setLoading(false);
+        setRefreshing(false);
+        setErrorMsg('');
+        return;
+      }
       if (!silent) setRefreshing(true);
       try {
         const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
@@ -220,12 +323,25 @@ export function MobileLauncherApp({
           ? `${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`
           : `/api/launcher/summary?${qs.toString()}`;
         const res = await fetch(endpoint);
-        const data = (await res.json()) as LauncherSummaryResponse & { error?: string };
+        const data = await parseSafeJsonResponse<LauncherSummaryResponse>(res, useGas);
         if (!res.ok || !data.ok) {
           throw new Error(data.error || 'No se pudo consultar el resumen de la unidad.');
         }
         setSummary(data);
         setErrorMsg('');
+
+        // Sincronizar automáticamente correo completo y nombre real desde Staff_Users (RBAC)
+        const patch: Partial<LauncherConfig> = {};
+        if (data.resolvedEmail && data.resolvedEmail !== config.userEmail) {
+          patch.userEmail = data.resolvedEmail;
+          setLinkEmailDraft(data.resolvedEmail);
+        }
+        if (data.resolvedName && data.resolvedName !== config.userName) {
+          patch.userName = data.resolvedName;
+        }
+        if (Object.keys(patch).length > 0) {
+          saveConfig(patch);
+        }
 
         // Abrir popup emergente en el teléfono y disparar notificación nativa al llegar nueva solicitud
         const currentIds = new Set(data.pendingApprovals.map((p) => p.challengeId));
@@ -251,6 +367,7 @@ export function MobileLauncherApp({
       }
     },
     [
+      needsLinking,
       config.gasApiUrl,
       config.unitCode,
       config.badgeMode,
@@ -258,6 +375,7 @@ export function MobileLauncherApp({
       config.userName,
       config.notifyOnAuthRequest,
       popupChallengeId,
+      saveConfig,
       showPhonePopupNotification,
     ]
   );
@@ -308,7 +426,7 @@ export function MobileLauncherApp({
         if (active) setIconPreviewUrl(`${BASE_ASSET}pwa-512x512.png`);
       });
 
-    updateDynamicManifestLink(config.unitCode, config.unitName, config.badgeMode, Boolean(config.gasApiUrl));
+    updateDynamicManifestLink(config.unitCode, config.unitName, config.badgeMode, isStaticHost || hasGasApi);
     syncNativeAppBadge(badgeCount, config.showBadge).then((ok) => {
       if (active) setBadgeApiSupported(ok);
     });
@@ -428,7 +546,7 @@ export function MobileLauncherApp({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ challengeId, code, decision }),
           });
-      const data = await res.json();
+      const data = await parseSafeJsonResponse<{ ok: boolean; error?: string }>(res, useGas);
       if (res.ok && data.ok) {
         setApprovalFeedback((prev) => ({
           ...prev,
@@ -456,10 +574,13 @@ export function MobileLauncherApp({
           },
         }));
       }
-    } catch {
+    } catch (err) {
       setApprovalFeedback((prev) => ({
         ...prev,
-        [challengeId]: { ok: false, text: 'Error de red al enviar la respuesta.' },
+        [challengeId]: {
+          ok: false,
+          text: err instanceof Error ? err.message : 'Error de red al enviar la respuesta.',
+        },
       }));
     } finally {
       setRespondingId(null);
@@ -468,11 +589,20 @@ export function MobileLauncherApp({
 
   const handleAck = async (type: 'message' | 'alert', id: string) => {
     try {
-      await fetch('/api/launcher/messages/ack', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, id, email: config.userEmail }),
-      });
+      const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+      if (useGas) {
+        await fetch(config.gasApiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'launcherAck', type, id, email: config.userEmail }),
+        });
+      } else {
+        await fetch('/api/launcher/messages/ack', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type, id, email: config.userEmail }),
+        });
+      }
       await fetchSummary(true);
     } catch {
       // Silencioso; el usuario puede reintentar en el siguiente toque
@@ -486,18 +616,32 @@ export function MobileLauncherApp({
     setSendingMsg(true);
     setMsgFeedback('');
     try {
-      const res = await fetch('/api/launcher/messages/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          unit: config.unitCode,
-          body: clean,
-          priority: draftPriority,
-          senderName: config.userName,
-          email: config.userEmail,
-        }),
-      });
-      const data = await res.json();
+      const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+      const res = useGas
+        ? await fetch(config.gasApiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'sendMessage',
+              unit: config.unitCode,
+              body: clean,
+              priority: draftPriority,
+              senderName: config.userName,
+              email: config.userEmail,
+            }),
+          })
+        : await fetch('/api/launcher/messages/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              unit: config.unitCode,
+              body: clean,
+              priority: draftPriority,
+              senderName: config.userName,
+              email: config.userEmail,
+            }),
+          });
+      const data = await parseSafeJsonResponse<{ ok: boolean; error?: string }>(res, useGas);
       if (!res.ok || !data.ok) {
         setMsgFeedback(data.error || 'No se pudo enviar el mensaje.');
         return;
@@ -506,11 +650,51 @@ export function MobileLauncherApp({
       setDraftPriority('normal');
       setMsgFeedback('Mensaje enviado al equipo de la unidad.');
       await fetchSummary(true);
-    } catch {
-      setMsgFeedback('Error de conexión al enviar el mensaje.');
+    } catch (err) {
+      setMsgFeedback(
+        err instanceof Error ? err.message : 'Error de conexión al enviar el mensaje.'
+      );
     } finally {
       setSendingMsg(false);
     }
+  };
+
+  const handleApplyPastedLink = () => {
+    const parsed = parseInvitationLinkOrParams(linkPasteInput);
+    if (!parsed) {
+      setLinkFeedback('No se detectaron datos en el enlace pegado. Ingresa tu correo y URL abajo.');
+      return;
+    }
+    const nextEmail = parsed.userEmail ?? linkEmailDraft.trim().toLowerCase();
+    const nextApi = parsed.gasApiUrl ?? safeHttpsUrl(linkApiDraft);
+    setLinkEmailDraft(nextEmail);
+    setLinkApiDraft(nextApi);
+    saveConfig({ ...parsed, userEmail: nextEmail, gasApiUrl: nextApi });
+    setLinkPasteInput('');
+    setLinkFeedback(
+      nextApi
+        ? 'Enlace aplicado. Conectando con tu unidad...'
+        : 'Correo detectado. Ahora pega también tu URL Puente (/exec) de AppMovilPuente.gs.'
+    );
+  };
+
+  const handleSaveManualLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = linkEmailDraft.trim().toLowerCase();
+    const cleanApi = linkApiDraft.trim();
+    if (!cleanEmail) {
+      setLinkFeedback('Escribe tu correo autorizado (ej. greymolinaro@gmail.com).');
+      return;
+    }
+    if (isStaticHost && !/^https:\/\/script\.google\.com\//i.test(cleanApi) && !/^https:\/\//i.test(cleanApi)) {
+      setLinkFeedback('Pega la URL HTTPS /exec generada por AppMovilPuente.gs.');
+      return;
+    }
+    saveConfig({
+      userEmail: cleanEmail,
+      gasApiUrl: cleanApi ? safeHttpsUrl(cleanApi) : config.gasApiUrl,
+    });
+    setLinkFeedback('Vinculación guardada. Consultando datos de la unidad...');
   };
 
   const handleRequestNotifications = async () => {
@@ -621,10 +805,105 @@ export function MobileLauncherApp({
 
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-10">
+        {needsLinking && (
+          <section className="mb-5 bg-white border-2 border-[#0D9488] rounded-3xl p-5 shadow-sm space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#0D9488]/10 text-[#0D9488] flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Vincular tu correo autorizado en este teléfono
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Al instalar en pantalla de inicio (especialmente en iPhone), el ícono inicia con
+                  almacenamiento independiente. Vincula tu cuenta una sola vez para ver tus pacientes
+                  y autorizaciones.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
+              <label className="block text-xs font-bold text-slate-800">
+                Opción rápida: pega aquí el enlace de invitación recibido en tu correo
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={linkPasteInput}
+                  onChange={(e) => setLinkPasteInput(e.target.value)}
+                  placeholder="https://.../?launcher=1&unit=UTI&email=..."
+                  className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white font-mono text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyPastedLink}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#0B2D52] hover:bg-[#071F3A] text-white text-xs font-bold shrink-0"
+                >
+                  Aplicar enlace
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveManualLink} className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tu correo o usuario autorizado (RBAC)
+                  </label>
+                  <input
+                    type="text"
+                    value={linkEmailDraft}
+                    onChange={(e) => setLinkEmailDraft(e.target.value)}
+                    placeholder="ej. greymolinaro@gmail.com"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    URL Puente de Apps Script (AppMovilPuente.gs /exec)
+                  </label>
+                  <input
+                    type="url"
+                    value={linkApiDraft}
+                    onChange={(e) => setLinkApiDraft(e.target.value)}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500">
+                  Recuerda: el puente <code>AppMovilPuente.gs</code> debe publicarse como{' '}
+                  <strong>Ejecutar como: Yo</strong> y <strong>Cualquier usuario</strong>.
+                </span>
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold"
+                >
+                  Guardar y conectar
+                </button>
+              </div>
+              {linkFeedback && (
+                <p className="text-xs font-semibold text-[#0B2D52]">{linkFeedback}</p>
+              )}
+            </form>
+          </section>
+        )}
+
         {errorMsg && (
-          <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-medium text-amber-900 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
-            <span>{errorMsg}</span>
+          <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-medium text-amber-950 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+              <span className="leading-relaxed">{errorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSection('settings')}
+              className="min-h-[36px] px-3 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold shrink-0"
+            >
+              Revisar conexión
+            </button>
           </div>
         )}
 
@@ -722,7 +1001,9 @@ export function MobileLauncherApp({
                   <h2 className="font-display text-base font-bold text-slate-900">
                     Contador de la unidad
                   </h2>
-                  <span className="text-xs text-slate-500">{config.userName}</span>
+                  <span className="text-xs text-slate-500 truncate max-w-[190px]">
+                    {config.userName || config.userEmail || 'Sin vincular'}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 mb-4">
@@ -1262,14 +1543,17 @@ export function MobileLauncherApp({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Correo del usuario
+                      Correo o usuario autorizado
                     </label>
                     <input
-                      type="email"
+                      type="text"
                       value={config.userEmail}
-                      onChange={(e) =>
-                        saveConfig({ userEmail: e.target.value.trim().toLowerCase() })
-                      }
+                      placeholder="greymolinaro@gmail.com"
+                      onChange={(e) => {
+                        const val = e.target.value.trim().toLowerCase();
+                        setLinkEmailDraft(val);
+                        saveConfig({ userEmail: val });
+                      }}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
                     />
                   </div>
@@ -1280,6 +1564,7 @@ export function MobileLauncherApp({
                     <input
                       type="text"
                       value={config.userName}
+                      placeholder="Se completa automático desde RBAC"
                       onChange={(e) => saveConfig({ userName: e.target.value })}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
                     />
@@ -1377,27 +1662,35 @@ export function MobileLauncherApp({
                 </button>
               </section>
 
-              {/* Conexión gratuita directa a Google Apps Script /exec */}
+              {/* Conexión gratuita directa a AppMovilPuente.gs /exec */}
               <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
                 <h2 className="font-display text-base font-bold text-slate-900">
-                  Conexión gratuita (Apps Script /exec)
+                  Puente Apps Script (/exec)
                 </h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Al alojar esta app gratis en GitHub Pages, Netlify o Cloudflare Pages, pega aquí
-                  tu enlace <code>/exec</code> de Google Apps Script para leer pacientes y aprobar
-                  sesiones sin servidor de pago.
+                  Al usar GitHub Pages, pega aquí el enlace <code>/exec</code> de{' '}
+                  <strong>AppMovilPuente.gs</strong> (implementado como{' '}
+                  <em>Ejecutar como: Yo</em> y <em>Cualquier usuario</em>). Si usas el enlace
+                  principal de <em>Usuario que accede</em>, Google devolverá HTML y fallará la lectura.
                 </p>
                 <input
                   type="url"
                   value={config.gasApiUrl}
-                  onChange={(e) => saveConfig({ gasApiUrl: e.target.value.trim() })}
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    setLinkApiDraft(val);
+                    saveConfig({ gasApiUrl: val });
+                  }}
                   placeholder="https://script.google.com/macros/s/.../exec"
                   className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 font-mono text-[11px]"
                 />
-                {config.gasApiUrl && (
+                {config.gasApiUrl && !isStaticHost && (
                   <button
                     type="button"
-                    onClick={() => saveConfig({ gasApiUrl: '' })}
+                    onClick={() => {
+                      setLinkApiDraft('');
+                      saveConfig({ gasApiUrl: '' });
+                    }}
                     className="min-h-[36px] text-xs font-semibold text-slate-600 hover:text-slate-900"
                   >
                     Usar servidor local de vista previa

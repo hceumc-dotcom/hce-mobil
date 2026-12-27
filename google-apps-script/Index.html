@@ -6328,11 +6328,13 @@
         var chEl = document.getElementById('mv-chat-enabled');
         var urlEl = document.getElementById('mv-chat-webhook-url');
         var lnEl = document.getElementById('mv-launcher-app-url');
+        var brEl = document.getElementById('mv-bridge-app-url');
         var payload = {
           enableGmailVerify: gmEl ? Boolean(gmEl.checked) : true,
           enableGoogleChatVerify: chEl ? Boolean(chEl.checked) : false,
           googleChatWebhookUrl: urlEl ? urlEl.value.trim() : '',
-          launcherAppUrl: lnEl ? lnEl.value.trim() : ''
+          launcherAppUrl: lnEl ? lnEl.value.trim() : '',
+          mobileBridgeUrl: brEl ? brEl.value.trim() : ''
         };
         STATE.mobileVerifyBusy = true;
         refreshAdminLogsCard();
@@ -6571,11 +6573,12 @@
             '</div>' +
           '</form>';
 
-        var mvCfg = (snap && snap.mobileVerifyConfig) || { enableGmailVerify: true, enableGoogleChatVerify: false, hasGoogleChatWebhook: false, googleChatWebhookMasked: '' };
+        var mvCfg = (snap && snap.mobileVerifyConfig) || { enableGmailVerify: true, enableGoogleChatVerify: false, hasGoogleChatWebhook: false, googleChatWebhookMasked: '', launcherAppUrl: '', mobileBridgeUrl: '' };
+        var dbSheetId = (snap && snap.databaseInfo && snap.databaseInfo.spreadsheetId) ? String(snap.databaseInfo.spreadsheetId) : '';
         var googleVerifyConfigBarHtml =
           '<form onsubmit="saveMobileVerifyConfigAction(event)" style="display:grid;gap:8px;padding:10px 12px;border:1px solid #BFDBFE;border-radius:8px;background:#EFF6FF;margin-bottom:10px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
-              '<div style="font-size:12px;color:#1E3A8A;"><strong>Verificación Móvil vía Google (Gmail + Google Chat)</strong> — Sin proveedores SMS externos.</div>' +
+              '<div style="font-size:12px;color:#1E3A8A;"><strong>Verificación Móvil vía Google (Gmail + Google Chat + App Móvil)</strong> — Sin proveedores SMS externos.</div>' +
               '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:11px;color:#1E293B;">' +
                 '<label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;"><input id="mv-gmail-enabled" type="checkbox" style="width:auto;"' + (mvCfg.enableGmailVerify !== false ? ' checked' : '') + ' /> <span>Gmail (API Google)</span></label>' +
                 '<label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;"><input id="mv-chat-enabled" type="checkbox" style="width:auto;"' + (mvCfg.enableGoogleChatVerify ? ' checked' : '') + ' /> <span>Google Chat Webhook</span></label>' +
@@ -6587,10 +6590,11 @@
               '<button type="button" class="btn btn-teal" style="padding:6px 11px;font-size:11px;" onclick="testGoogleVerifyChannelsAction()"' + (STATE.mobileVerifyBusy ? ' disabled' : '') + '>Enviar Prueba</button>' +
               (mvCfg.hasGoogleChatWebhook ? '<button type="button" class="btn btn-light" style="padding:6px 10px;font-size:11px;color:#991B1B;" onclick="clearGoogleChatWebhookAction()"' + (STATE.mobileVerifyBusy ? ' disabled' : '') + '>Quitar Chat</button>' : '') +
             '</div>' +
-            '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
-              '<input id="mv-launcher-app-url" type="url" class="input mono" style="flex:1;min-width:240px;font-size:11px;padding:6px 8px;" value="' + esc(mvCfg.launcherAppUrl || '') + '" placeholder="URL App Móvil gratuita (ej. https://tuusuario.github.io/hce-movil/)" />' +
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px;">' +
+              '<input id="mv-launcher-app-url" type="url" class="input mono" style="font-size:11px;padding:6px 8px;" value="' + esc(mvCfg.launcherAppUrl || '') + '" placeholder="URL App Móvil gratuita (ej. https://tuusuario.github.io/repo/)" />' +
+              '<input id="mv-bridge-app-url" type="url" class="input mono" style="font-size:11px;padding:6px 8px;" value="' + esc(mvCfg.mobileBridgeUrl || '') + '" placeholder="URL Puente AppMovilPuente.gs /exec (Ejecutar como: Yo)" />' +
             '</div>' +
-            '<div style="font-size:10.5px;color:#334155;line-height:1.4;">No pegues enlaces <code>chat.google.com/app/...</code>: se requiere la URL de un <strong>Webhook entrante</strong> de un <em>Espacio</em> (solo Google Workspace), que inicia con <code>https://chat.googleapis.com/v1/spaces/...</code>. En cuentas <code>@gmail.com</code> personales deja Google Chat desactivado y usa <strong>Gmail (API Google)</strong> o la <strong>App Móvil</strong>.</div>' +
+            '<div style="font-size:10.5px;color:#334155;line-height:1.45;">Para conectar la App Móvil de GitHub Pages sin error <code>Unexpected token &lt;</code>, abre <strong>HCE_UTI_Base_Datos</strong> → <em>Extensiones → Apps Script</em>, pega <strong>AppMovilPuente.gs</strong>' + (dbSheetId ? (' (Sheet ID: <code class="mono">' + esc(dbSheetId) + '</code>)') : '') + ', impleméntalo con <strong>Ejecutar como: Yo</strong> + <strong>Cualquier usuario</strong> y pega esa URL <code>/exec</code> arriba como <em>URL Puente</em>. En Google Chat no pegues enlaces <code>chat.google.com/app/...</code> (requiere Workspace webhook).</div>' +
           '</form>';
 
         return (
@@ -8314,13 +8318,28 @@
         return Boolean(r && r !== 'pending' && r !== 'unauthorized' && r !== 'none');
       }
 
+      function canonicalEmailClient(raw) {
+        var clean = String(raw || '').trim().toLowerCase();
+        var at = clean.indexOf('@');
+        if (at === -1) return clean;
+        var loc = clean.slice(0, at);
+        var dom = clean.slice(at + 1);
+        if (dom === 'googlemail.com') dom = 'gmail.com';
+        if (dom === 'gmail.com') {
+          var plus = loc.indexOf('+');
+          if (plus !== -1) loc = loc.slice(0, plus);
+          loc = loc.replace(/\./g, '');
+        }
+        return loc + '@' + dom;
+      }
+
       function isEmailAuthorizedInRbac(emailRaw) {
-        var target = String(emailRaw || '').trim().toLowerCase();
+        var target = canonicalEmailClient(emailRaw);
         if (!target) return false;
         if (target === 'hceumc@gmail.com') return true;
         var list = (STATE.snapshot && Array.isArray(STATE.snapshot.staffList)) ? STATE.snapshot.staffList : [];
         return list.some(function (s) {
-          var em = String((s && s.email) || '').trim().toLowerCase();
+          var em = canonicalEmailClient(s && s.email);
           var r = String((s && s.role) || '').trim().toLowerCase();
           return em === target && r && r !== 'pending' && r !== 'unauthorized' && r !== 'none';
         });

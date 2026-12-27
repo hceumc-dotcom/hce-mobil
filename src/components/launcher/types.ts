@@ -59,9 +59,15 @@ export interface PendingDesktopApproval {
 
 export interface LauncherSummaryResponse {
   ok: boolean;
+  authorized?: boolean;
+  code?: string;
+  error?: string;
   unit: string;
   mode: BadgeCountMode;
   email: string;
+  resolvedEmail?: string;
+  resolvedName?: string;
+  resolvedRole?: string;
   totalPatients: number;
   doctorPatients: number;
   activeBadgeCount: number;
@@ -103,8 +109,8 @@ export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
   unitName: 'Unidad de Terapia Intensiva',
   badgeMode: 'total',
   showBadge: true,
-  userEmail: 'avargas@hce.com.ve',
-  userName: 'Dr. Alejandro Vargas',
+  userEmail: '',
+  userName: '',
   logoUrl: `${BASE_ASSET}assets/aistudio/IMG_1890_49092bc7.jpg`,
   primaryColor: '#0B2D52',
   accentColor: '#0D9488',
