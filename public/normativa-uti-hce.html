@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Normativa UTI · Hospital de Clínicas del Este (Versión 5)</title>
+  <style>
+    :root {
+      --navy: #0B2D52;
+      --navy-dark: #071F3A;
+      --red: #E11D2E;
+      --teal: #0D9488;
+      --teal-soft: #F0FDFA;
+      --amber: #B45309;
+      --amber-soft: #FFFBEB;
+      --slate: #334155;
+      --muted: #64748B;
+      --border: #CBD5E1;
+      --border-soft: #E2E8F0;
+      --bg: #F1F5F9;
+      --card: #FFFFFF;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: #0F172A;
+      line-height: 1.6;
+    }
+    .topbar {
+      background: linear-gradient(135deg, var(--navy-dark) 0%, var(--navy) 70%, #103b6b 100%);
+      color: #FFFFFF;
+      border-bottom: 4px solid var(--red);
+      padding: 18px 24px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      box-shadow: 0 4px 16px rgba(7, 31, 58, 0.22);
+    }
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand img {
+      width: 52px;
+      height: 52px;
+      object-fit: contain;
+      background: #FFFFFF;
+      border-radius: 10px;
+      padding: 4px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: #CBD5E1;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 8px 13px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-decoration: none;
+      transition: all 0.15s ease;
+    }
+    .btn-white {
+      background: #FFFFFF;
+      color: var(--navy);
+      border-color: #CBD5E1;
+    }
+    .btn-white:hover { background: #F8FAFC; }
+    .btn-teal {
+      background: var(--teal);
+      color: #FFFFFF;
+    }
+    .btn-teal:hover { background: #0F766E; }
+    .btn-ghost {
+      background: rgba(255,255,255,0.12);
+      color: #FFFFFF;
+      border-color: rgba(255,255,255,0.28);
+    }
+    .btn-ghost:hover { background: rgba(255,255,255,0.22); }
+    .wrap {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+      display: grid;
+      grid-template-columns: 290px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .toc {
+      position: sticky;
+      top: 102px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      max-height: calc(100vh - 122px);
+      overflow-y: auto;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    }
+    .toc h2 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--navy);
+      margin: 0 0 10px;
+      padding-bottom: 6px;
+      border-bottom: 2px solid var(--border-soft);
+    }
+    .toc-group {
+      margin-bottom: 12px;
+    }
+    .toc-group-label {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--teal);
+      margin: 8px 0 4px;
+    }
+    .toc a {
+      display: block;
+      padding: 5px 8px;
+      border-radius: 6px;
+      color: var(--slate);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      line-height: 1.35;
+    }
+    .toc a:hover, .toc a.active {
+      background: #EFF6FF;
+      color: var(--navy);
+    }
+    .controls {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    }
+    .search-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 240px;
+      padding: 10px 14px;
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--navy);
+      box-shadow: 0 0 0 3px rgba(11, 45, 82, 0.12);
+    }
+    .match-counter {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--navy);
+      min-width: 110px;
+      text-align: center;
+    }
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .filter-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .flt-btn {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      color: var(--slate);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .flt-btn.active {
+      background: var(--navy);
+      color: #FFFFFF;
+      border-color: var(--navy);
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--teal);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .kpi-card.warn { border-left-color: var(--red); }
+    .kpi-card.navy { border-left-color: var(--navy); }
+    .kpi-label {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: var(--muted);
+      letter-spacing: 0.05em;
+    }
+    .kpi-val {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--navy);
+      margin-top: 2px;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--slate);
+      margin-top: 2px;
+    }
+    .sec-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 14px;
+      overflow: hidden;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+      scroll-margin-top: 104px;
+    }
+    .sec-card.hidden { display: none; }
+    .sec-head {
+      background: #F8FAFC;
+      border-bottom: 1px solid var(--border-soft);
+      padding: 13px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .sec-head:hover { background: #F1F5F9; }
+    .sec-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .sec-kicker {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--teal);
+    }
+    .sec-head h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--navy);
+    }
+    .sec-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .tag {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 4px;
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      color: var(--slate);
+      text-transform: uppercase;
+    }
+    .tag-ped { background: #EFF6FF; color: #1E40AF; border-color: #BFDBFE; }
+    .tag-adu { background: #FEF2F2; color: #991B1B; border-color: #FECACA; }
+    .tag-annex { background: #ECFDF5; color: #065F46; border-color: #A7F3D0; }
+    .chev {
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 800;
+    }
+    .sec-body {
+      padding: 16px 20px;
+      font-size: 14px;
+      color: #1E293B;
+    }
+    .sec-card.collapsed .sec-body { display: none; }
+    .sec-body h4 {
+      color: var(--navy);
+      font-size: 13px;
+      margin: 14px 0 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .sec-body ul, .sec-body ol {
+      margin: 6px 0 10px;
+      padding-left: 22px;
+    }
+    .sec-body li { margin-bottom: 5px; }
+    .sec-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 14px;
+      font-size: 13px;
+    }
+    .sec-body th, .sec-body td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .sec-body th {
+      background: var(--navy);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .sec-body tr:nth-child(even) td { background: #F8FAFC; }
+    .callout {
+      border-left: 4px solid var(--amber);
+      background: var(--amber-soft);
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      margin: 10px 0;
+    }
+    .callout-info {
+      border-left-color: var(--teal);
+      background: var(--teal-soft);
+    }
+    .callout-crit {
+      border-left-color: var(--red);
+      background: #FEF2F2;
+    }
+    mark.hl {
+      background: #FEF08A;
+      color: #0F172A;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    mark.hl.current {
+      background: #F97316;
+      color: #FFFFFF;
+    }
+    .doc-footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 24px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    @media (max-width: 960px) {
+      .wrap { grid-template-columns: 1fr; padding: 14px; }
+      .toc { position: static; max-height: 280px; }
+    }
+    @media print {
+      .topbar, .toc, .controls, .no-print { display: none !important; }
+      body { background: #FFFFFF; }
+      .wrap { display: block; padding: 0; }
+      .sec-card { break-inside: avoid; box-shadow: none; border-color: #94A3B8; }
+      .sec-card.collapsed .sec-body { display: block !important; }
+      .sec-head { background: #F1F5F9 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .sec-card.hidden { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="/assets/aistudio/IMG_1890_49092bc7.jpg" alt="Hospital Clínicas del Este" onerror="this.style.display='none'" />
+        <div>
+          <h1>Normativa de la Unidad de Terapia Intensiva (UTI)</h1>
+          <p>Hospital de Clínicas del Este · Versión 5 (2025) · Dr. Jorge Cabrera &amp; Dr. Javier Garrido B.</p>
+        </div>
+      </div>
+      <div class="topbar-actions no-print">
+        <a class="btn btn-ghost" href="/assets/aistudio/PROPUESTA_PRELIMINAR_NORMAS_UCI__revisado__5__b0a51f58.pdf" target="_blank" rel="noopener">Ver PDF Original</a>
+        <button type="button" class="btn btn-white" onclick="toggleAll(false)">Expandir Todo</button>
+        <button type="button" class="btn btn-white" onclick="toggleAll(true)">Contraer Todo</button>
+        <button type="button" class="btn btn-teal" onclick="window.print()">Imprimir / PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <nav class="toc" aria-label="Índice de la Normativa">
+      <h2>Índice por Secciones</h2>
+      <div class="toc-group">
+        <div class="toc-group-label">Marco General e Infraestructura</div>
+        <a href="#sec-resumen">Resumen Operativo y Matriz Etaria</a>
+        <a href="#sec-generalidades">1. Generalidades</a>
+        <a href="#sec-area-fisica">2. Descripción del Área Física</a>
+      </div>
+      <div class="toc-group">
+        <div class="toc-group-label">Atención al Paciente</div>
+        <a href="#sec-pacientes">3. Acerca de los Pacientes (Cortes y Scores)</a>
+        <a href="#sec-derechos">4. Derechos de los Pacientes Críticos</a>
+        <a href="#sec-traslado">5. Traslado del Paciente a la UTI</a>
+        <a href="#sec-egreso">6. Egreso del Paciente de UCI</a>
+        <a href="#sec-procedimientos-qx">7. Procedimientos Quirúrgicos / Endoscópicos</a>
+      </div>
+      <div class="toc-group">
+        <div class="toc-group-label">Visitas, Familiares e Interconsultas</div>
+        <a href="#sec-visitas">8. Horario de Visitas</a>
+        <a href="#sec-familiares">9. Información a los Familiares</a>
+        <a href="#sec-interconsultas">10. Procedimientos e Interconsultas</a>
+      </div>
+      <div class="toc-group">
+        <div class="toc-group-label">Personal del Área y Normativas por Rol</div>
+        <a href="#sec-personal">11. Estructura del Personal del Área</a>
+        <a href="#sec-enfermeria">12. Normativa: Enfermería</a>
+        <a href="#sec-transportadores">13. Normativa: Transportadores</a>
+        <a href="#sec-aseadoras">14. Normativa: Aseadoras</a>
+        <a href="#sec-ejecutiva">15. Normativa: Ejecutiva de Admisión</a>
+        <a href="#sec-no-adscrito">16. Personal no Adscrito a UTI</a>
+        <a href="#sec-residentes">17. Normativa: Médicos Residentes</a>
+        <a href="#sec-intensivistas">18. Normativa: Médicos Intensivistas</a>
+        <a href="#sec-interconsultantes">19. Normativa: Médicos Interconsultantes</a>
+      </div>
+      <div class="toc-group">
+        <div class="toc-group-label">Documentación Clínica y Anexos</div>
+        <a href="#sec-historia">20. Sobre la Historia Clínica</a>
+        <div id="toc-annex-list"></div>
+      </div>
+    </nav>
+
+    <main>
+      <div class="controls no-print">
+        <div class="search-row">
+          <input id="search-input" class="search-input" type="search" placeholder="Buscar en toda la normativa (ej: SAPS II, PRISM III, 16 años, puerta 8, Rx 5am, visitas, Tipex, egreso)..." oninput="applyFilters()" />
+          <span id="match-counter" class="match-counter">21 secciones</span>
+          <button type="button" class="btn btn-white" onclick="jumpMatch(-1)" title="Coincidencia anterior">▲</button>
+          <button type="button" class="btn btn-white" onclick="jumpMatch(1)" title="Siguiente coincidencia">▼</button>
+          <button type="button" class="btn btn-white" onclick="clearSearch()">Limpiar</button>
+        </div>
+        <div class="filter-row">
+          <div class="filter-btns">
+            <button type="button" class="flt-btn active" data-cat="all" onclick="setCategory('all', this)">Todas</button>
+            <button type="button" class="flt-btn" data-cat="adulto" onclick="setCategory('adulto', this)">Adultos</button>
+            <button type="button" class="flt-btn" data-cat="pediatrico" onclick="setCategory('pediatrico', this)">Pediátrico</button>
+            <button type="button" class="flt-btn" data-cat="infraestructura" onclick="setCategory('infraestructura', this)">Infraestructura</button>
+            <button type="button" class="flt-btn" data-cat="enfermeria" onclick="setCategory('enfermeria', this)">Enfermería y Apoyo</button>
+            <button type="button" class="flt-btn" data-cat="medicos" onclick="setCategory('medicos', this)">Personal Médico</button>
+            <button type="button" class="flt-btn" data-cat="egreso" onclick="setCategory('egreso', this)">Traslado / Egreso</button>
+            <button type="button" class="flt-btn" data-cat="historia" onclick="setCategory('historia', this)">Historia Clínica</button>
+            <button type="button" class="flt-btn" data-cat="anexo" onclick="setCategory('anexo', this)">Anexos</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card navy">
+          <div class="kpi-label">Edad de Corte Pediátrico / Adulto</div>
+          <div class="kpi-val">16 años cumplidos</div>
+          <div class="kpi-sub">Pediátrico: &gt;28 días a &lt;16 años · Adulto: ≥16 años</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Scores de Riesgo de Mortalidad</div>
+          <div class="kpi-val">SAPS II · PRISM III</div>
+          <div class="kpi-sub">Adulto: SAPS II ≥10 UCI · Pediátrico: PRISM III ≥20 UCI</div>
+        </div>
+        <div class="kpi-card warn">
+          <div class="kpi-label">Ratio Enfermera : Paciente</div>
+          <div class="kpi-val">2:1 Crítico · 1:1 Intermedio</div>
+          <div class="kpi-sub">Incluye previsión nocturna de descanso obligatorio</div>
+        </div>
+        <div class="kpi-card navy">
+          <div class="kpi-label">Horarios Clave</div>
+          <div class="kpi-val">Visitas 11 am y 5 pm</div>
+          <div class="kpi-sub">Pediátrico 24h · Rx 5 am · Informe &lt;9 am</div>
+        </div>
+      </div>
+
+      <div id="sections-container">
+        <article id="sec-resumen" class="sec-card" data-cats="adulto pediatrico historia">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Matriz de Verificación · Base de Datos de Pacientes</span>
+              <h3>Resumen Operativo: Criterios Pediátricos vs Adultos y Campos Registrados</h3>
+            </div>
+            <div class="sec-meta">
+              <span class="tag tag-ped">Pediátrico</span>
+              <span class="tag tag-adu">Adulto</span>
+              <span class="chev">▼</span>
+            </div>
+          </div>
+          <div class="sec-body">
+            <p>La hoja de registro de pacientes del sistema se encuentra alineada con los criterios clínicos y administrativos de la <strong>Normativa Preliminar UTI HCE — Versión 5 (2025)</strong>:</p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Criterio Normativo</th>
+                  <th>Pacientes Pediátricos (&gt;28 días y &lt;16 años)</th>
+                  <th>Pacientes Adultos (≥16 años cumplidos)</th>
+                  <th>Campo en Hoja de Pacientes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Edad al ingreso</strong></td>
+                  <td>&lt;2a: años, meses y días · 2–11a: años y meses · 12–15a: años (y meses si hay fecha de nacimiento)</td>
+                  <td>Años (y meses solo si se proporciona fecha de nacimiento)</td>
+                  <td><code>birthDate</code>, <code>age</code>, <code>ageMonths</code>, <code>ageDays</code>, <code>ageGroup</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Edad gestacional</strong></td>
+                  <td>Aplica solo a pediátricos / neonatales (si prematuro)</td>
+                  <td>No aplica (columna vacía)</td>
+                  <td><code>isPreterm</code>, <code>gestationalWeeks</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Score de riesgo de mortalidad</strong></td>
+                  <td><strong>PRISM III</strong> (&lt;20 Intermedios · ≥20 Intensivos)</td>
+                  <td><strong>SAPS II</strong> (&lt;10 Intermedios · ≥10 Intensivos) + APACHE II / SOFA complementarios</td>
+                  <td><code>prismIIIScore</code> (solo ped.), <code>sapsIIScore</code> (solo adulto), <code>apacheScore</code>, <code>sofaScore</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Categoría y soporte vital</strong></td>
+                  <td colspan="2"><strong>Cuidados Intermedios</strong> vs <strong>Cuidados Intensivos</strong> (ventilación mecánica o fármacos vasoactivos) vs <strong>Cuidados Coronarios</strong></td>
+                  <td><code>careLevel</code>, <code>ventilated</code>, <code>vasoactives</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Aislamiento y cubículos</strong></td>
+                  <td>Cubículos 6 y 7 reservados para pediatría</td>
+                  <td>Cubículos 1 y 11 para aislamiento (infectocontagioso o inverso)</td>
+                  <td><code>bedId</code>, <code>isolation</code>, <code>isolationType</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Traslado, consentimiento y familia</strong></td>
+                  <td>Acompañante 24 h (padre/madre/cuidador)</td>
+                  <td>Familiar próximo para informes de 11 am / 5 pm</td>
+                  <td><code>originUnit</code>, <code>informedConsent</code>, <code>authorizedCompanion</code>, <code>companionPhone</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Egreso y destino</strong></td>
+                  <td colspan="2">Hospitalización · Hogar · Otra Institución (con entidad receptora) · Morgue</td>
+                  <td><code>status</code>, <code>dischargeDestination</code>, <code>dischargedAt</code>, <code>referralEntity</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article id="sec-generalidades" class="sec-card" data-cats="adulto pediatrico">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 1 · Marco Institucional</span>
+              <h3>Generalidades</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">General</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <p>La Unidad de Terapia Intensiva (UTI) del Hospital Clínicas del Este (HCE) es una instalación especial dentro del área hospitalaria que proporciona medicina intensiva. Los pacientes candidatos con criterios de ingreso en cuidados intensivos son aquellos que tienen alguna condición grave de salud que pone en riesgo su vida y que por tal requieren monitorización constante de sus signos vitales y otros parámetros, como el control de líquidos, además de requerir medidas de soporte vital, como la ventilación mecánica o el uso de fármacos vasoactivos.</p>
+            <h4>Objetivos Principales en Medicina Crítica</h4>
+            <ol>
+              <li>Salvar o prolongar la vida;</li>
+              <li>Aliviar el sufrimiento;</li>
+              <li>Evitar daños que puedan producirse en el curso de los cuidados;</li>
+              <li>Restitución de la salud.</li>
+            </ol>
+            <p>El propósito final de tratamiento del paciente en la UTI es su total recuperación, con vistas a que logre condiciones que le permitan reincorporarse a su familia y la sociedad. Esto no es posible en todos los pacientes; en algunos casos la recuperación solo será parcial y en otros el resultado será la muerte. Tener clara esta realidad es crucial a fin de evitar el ensañamiento terapéutico o la prolongación injustificada del proceso de morir.</p>
+          </div>
+        </article>
+
+        <article id="sec-area-fisica" class="sec-card" data-cats="infraestructura adulto pediatrico">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 2 · Infraestructura y Flujos</span>
+              <h3>Descripción del Área Física</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Infraestructura</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <p>La UTI de HCE está concebida como una <strong>unidad polivalente</strong>, para el manejo tanto de adultos como de pacientes pediátricos (excluyendo neonatos). Dispone de <strong>11 (once) cubículos</strong>, numerados del 1 al 11 en el sentido de las agujas del reloj, a ambos lados de un pasillo central. Los cubículos no tienen comunicación visual entre sí, todos están cerrados con puertas de vidrio y disponen de lavamanos, torre para equipos con gases medicinales y componentes eléctricos, una PC de escritorio y mueble para guardar materiales.</p>
+            <ul>
+              <li><strong>Cubículos Pediátricos (Nos. 6 y 7):</strong> los más próximos a la entrada de familiares.</li>
+              <li><strong>Cubículos de Aislamiento (Nos. 1 y 11):</strong> en el extremo opuesto, destinados a enfermedades infectocontagiosas o aislamiento inverso.</li>
+              <li>Restantes cubículos: empleados para cuidados intensivos o intermedios según requerimientos.</li>
+            </ul>
+            <h4>Distribución Definitiva al 100 % de Capacidad</h4>
+            <ol>
+              <li>Cinco (5) cubículos de Terapia Intensiva de Adultos.</li>
+              <li>Un (1) cubículo de Terapia Intensiva Pediátrica.</li>
+              <li>Dos (2) cubículos de Cuidados Intermedios de Adultos.</li>
+              <li>Un (1) cubículo de Cuidados Intermedios Pediátricos.</li>
+              <li>Dos (2) cubículos para Cuidados Coronarios.</li>
+            </ol>
+            <h4>Espacios Internos</h4>
+            <ul>
+              <li>Estar de enfermería · Depósito cerrado de materiales consumibles/equipos · Estación de telemetría</li>
+              <li>Baño para pacientes (sanitario y ducha) · Dos faenas (limpia/sucia)</li>
+              <li>Vestier de médicos · Vestier de enfermeras y otro personal · Vestier de visitantes</li>
+            </ul>
+            <h4>Accesos de la Unidad (5 en total)</h4>
+            <table>
+              <thead><tr><th>Acceso</th><th>Ubicación</th><th>Uso Autorizado</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Puerta doble batiente</strong></td><td>Pasillo principal norte-sur</td><td>Exclusivo para entrada y salida de pacientes o equipos grandes (ej. Rx portátil).</td></tr>
+                <tr><td><strong>Puerta 7</strong></td><td>Pasillo principal norte-sur</td><td>Exclusivamente para <strong>salida de desechos</strong>. <strong>Prohibido ingresar</strong> por ella.</td></tr>
+                <tr><td><strong>Puerta 8</strong></td><td>Pasillo principal norte-sur</td><td>Ingreso y egreso de enfermería, transportadores, aseadoras y otro personal de salud (nutricionista, fisioterapeuta, ecocardiografía, etc.).</td></tr>
+                <tr><td><strong>Acceso de visitantes</strong></td><td>Área de espera</td><td>Ingreso controlado de familiares en horario de visita o acompañante pediátrico.</td></tr>
+                <tr><td><strong>Acceso de Médicos</strong></td><td>Pasillo Gerencia Asistencial</td><td>Uso <strong>obligatorio</strong> para especialistas de UCI, residentes e interconsultantes.</td></tr>
+              </tbody>
+            </table>
+            <h4>Dependencias Externas</h4>
+            <ul>
+              <li>Pasillo principal norte-sur, habitaciones <strong>Nos. 2, 3 y 5</strong>: descanso del personal (litera y baño cada una).</li>
+              <li>Pasillo principal norte-sur, área <strong>No. 6</strong>: depósito de equipos de UTI.</li>
+              <li>Sala de Espera de familiares (15 sillas) con el puesto de la Ejecutiva de la Unidad.</li>
+              <li>Oficina de Coordinación de UCI.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-pacientes" class="sec-card" data-cats="adulto pediatrico">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 3 · Clasificación Clínica y Administrativa</span>
+              <h3>Acerca de los Pacientes (Edad de Corte y Criterios de Ingreso)</h3>
+            </div>
+            <div class="sec-meta"><span class="tag tag-ped">Pediátrico</span><span class="tag tag-adu">Adulto</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <div class="callout callout-info">
+              <strong>Edad de corte oficial:</strong> <strong>16 años cumplidos.</strong><br />
+              1) Pacientes mayores de 28 días de nacido y menores de 16 años: <strong>pacientes pediátricos</strong>.<br />
+              2) Pacientes a partir de los 16 años cumplidos: <strong>pacientes adultos</strong>.
+            </div>
+            <h4>Categorías de Ingreso con Repercusión Clínica y Administrativa</h4>
+            <ol>
+              <li><strong>Pacientes de Cuidados Intermedios:</strong> patología que exige monitoreo estricto (no factible en hospitalización), pero <strong>no</strong> medidas de soporte vital como ventilación mecánica o vasoactivos.
+                <ul>
+                  <li>Adultos: <strong>SAPS II &lt; 10 puntos</strong>.</li>
+                  <li>Pediátricos: <strong>PRISM III &lt; 20 puntos</strong>.</li>
+                </ul>
+              </li>
+              <li><strong>Pacientes de Cuidados Intensivos:</strong> requieren medidas de soporte vital como ventilación mecánica o fármacos vasoactivos.
+                <ul>
+                  <li>Adultos: <strong>SAPS II ≥ 10 puntos</strong>.</li>
+                  <li>Pediátricos: <strong>PRISM III ≥ 20 puntos</strong>.</li>
+                </ul>
+              </li>
+            </ol>
+          </div>
+        </article>
+
+        <article id="sec-derechos" class="sec-card" data-cats="adulto pediatrico historia">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 4 · Ética y Derechos</span>
+              <h3>Derechos de los Pacientes Críticamente Enfermos</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Derechos</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ol>
+              <li>Recibir cuidados especializados para minimizar los riesgos de morir o de quedar incapacitados como consecuencia de su enfermedad.</li>
+              <li>Obtener de sus médicos información acerca de su condición. Cuando por razones de orden médico no sea recomendable ofrecer toda la información, las personas apropiadas deben ser informadas en su lugar.</li>
+              <li>Ser informados sobre los procedimientos diagnósticos o terapéuticos a los que vayan a ser sometidos, con el fin de que den su <strong>consentimiento</strong> (registrado en el campo <em>Consentimiento informado</em>).</li>
+              <li>Negarse a recibir tratamiento.</li>
+              <li>Ser visitados por sus seres queridos, sin que ello interfiera con las regulaciones de cada UCI o las indicaciones médicas específicas.</li>
+              <li>Recibir asistencia religiosa por parte del ministro o sacerdote de su credo.</li>
+              <li>Que toda información relativa al cuidado de su enfermedad sea tratada como <strong>confidencial</strong>.</li>
+              <li>Ser atendidos en forma personalizada y recibir trato respetuoso y considerado, respetando su pudor.</li>
+            </ol>
+          </div>
+        </article>
+
+        <article id="sec-traslado" class="sec-card" data-cats="egreso enfermeria medicos">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 5 · Ingreso Seguro</span>
+              <h3>Traslado del Paciente a la UTI</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Traslado</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <p>El paciente será trasladado a la UTI por el personal de la unidad de origen (<strong>Quirófano, Trauma Shock, Emergencia u Hospitalización</strong>), <strong>siempre acompañado por el médico a cargo, personal de enfermería y transportador de pacientes</strong>, bajo las mejores condiciones de seguridad.</p>
+            <div class="callout callout-crit">
+              Al entregar el paciente al personal de UTI es <strong>obligatoria</strong> una entrega detallada de la información médica (médico a cargo → intensivista receptor) y de enfermería. <strong>En ningún caso</strong> se aceptarán pacientes trasladados únicamente por enfermeros o transportadores.
+            </div>
+          </div>
+        </article>
+
+        <article id="sec-egreso" class="sec-card" data-cats="egreso adulto pediatrico medicos">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 6 · Egreso y Referencia</span>
+              <h3>Egreso del Paciente de UCI</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Egreso</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <h4>Los Cuatro (4) Destinos Oficiales de Egreso</h4>
+            <ol>
+              <li><strong>Hospitalización</strong>, para continuar tratamiento.</li>
+              <li><strong>Su hogar</strong> (alta directa).</li>
+              <li><strong>Otra institución</strong> (referencia a nivel superior, requerimiento familiar o circunstancias económicas).</li>
+              <li><strong>La morgue</strong>, en caso de fallecimiento.</li>
+            </ol>
+            <p>Al egresar a hospitalización o a su hogar, el traslado se realizará acompañado por <strong>médico residente, enfermera y transportador</strong>. Si pasa a hospitalización, debe efectuarse entrega completa médica y de enfermería, notificando previamente a <strong>Admisión</strong> y a <strong>Hospitalización</strong> para equipar la habitación y preparar telemetría si se requiere.</p>
+            <h4>Condiciones Obligatorias para Traslado a Otra Institución (dentro o fuera de Nueva Esparta)</h4>
+            <ol>
+              <li>Priorizar la seguridad para el paciente.</li>
+              <li>Informar a los familiares de los riesgos inherentes.</li>
+              <li>La entidad receptora debe haber confirmado la aceptación tras cumplir los trámites administrativos.</li>
+              <li>Establecer previamente y sin ambigüedades los medios y responsabilidades del traslado (HCE o terceros).</li>
+              <li>Mantener comunicación continua con la entidad receptora y responsables del traslado detallando aspectos críticos.</li>
+              <li>Elaborar un informe exhaustivo sobre la evolución del paciente, anticipando preferentemente su entrega al traslado.</li>
+            </ol>
+          </div>
+        </article>
+
+        <article id="sec-procedimientos-qx" class="sec-card" data-cats="medicos egreso">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 7 · Coordinación Quirúrgica</span>
+              <h3>Procedimientos Quirúrgicos, Endoscópicos u Otros</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Procedimientos</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <p>Si durante su estadía en UTI el paciente requiere procedimientos quirúrgicos, endoscópicos u otros, se notificará oportunamente a la <strong>Gerencia de Área Quirúrgica</strong> para las previsiones correspondientes. Los procedimientos endoscópicos podrán realizarse en quirófano o en la misma UTI según la situación clínica.</p>
+          </div>
+        </article>
+
+        <article id="sec-visitas" class="sec-card" data-cats="adulto pediatrico">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 8 · Familia y Acompañamiento</span>
+              <h3>Horario de Visitas</h3>
+            </div>
+            <div class="sec-meta"><span class="tag tag-ped">Pediátrico 24h</span><span class="tag">Visitas</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ol>
+              <li><strong>Pacientes pediátricos:</strong> se acepta el <strong>acompañamiento las 24 horas</strong> en el cubículo por uno de sus padres o cuidadores para disminuir la ansiedad y facilitar el cuidado, siempre que no interfiera con el manejo o intervenciones de ningún paciente del área.</li>
+              <li><strong>Horas de visita general:</strong> <strong>11:00 a. m.</strong> y <strong>5:00 p. m.</strong>, siempre que lo permita la carga de trabajo de la Unidad.</li>
+              <li>Estas oportunidades se aprovecharán para que el médico especialista suministre el <strong>informe de rutina</strong>. Visitas e informes se restringen a los familiares más próximos (padre/madre, hijos, pareja, esposa/esposo), salvo excepciones de sentido común.</li>
+              <li><strong>Pernocta excepcional para acompañantes de adultos:</strong> de <strong>8:00 p. m. a 8:00 a. m.</strong> en habitación de hospitalización (ej. pacientes de tierra firme sin vínculos locales, extranjeros o domicilio lejano). Decisión conjunta entre Coordinación UTI y Unidad de Operaciones, informando a Admisión.</li>
+            </ol>
+            <div class="callout"><em>Nota editorial: en el PDF original (págs. 11–12) los numerales 1–4 aparecían duplicados consecutivamente; en esta versión HTML se consolidaron en una única lista sin pérdida de contenido.</em></div>
+          </div>
+        </article>
+
+        <article id="sec-familiares" class="sec-card" data-cats="adulto pediatrico medicos">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 9 · Comunicación Clínica</span>
+              <h3>Información a los Familiares</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Familiares</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>La información exhaustiva es potestad del <strong>médico especialista en medicina crítica</strong>, tras discutir el caso con los interconsultantes (si los hubiere).</li>
+              <li>En el cambio de guardia (7:00 a. m.), el residente puede dar un breve informe puntual y no comprometido sobre el turno nocturno, indicando que la información detallada se dará después de la revista.</li>
+              <li>La información se ofrecerá en la <strong>cabecera del paciente</strong> o en la <strong>oficina de UCI</strong>, <strong>evitándose estrictamente pasillos u otras áreas públicas</strong>.</li>
+              <li>Los interconsultantes se abstendrán de dar información por canales paralelos; se recomienda hacerlo conjuntamente con el intensivista.</li>
+              <li><strong>Sala de espera:</strong> máximo <strong>2 familiares por paciente</strong> (uso de brazaletes identificativos). Después de la visita de la tarde ningún familiar debe permanecer en Sala de Espera, salvo excepciones.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-interconsultas" class="sec-card" data-cats="medicos">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 10 · Trámites y Emergencias</span>
+              <h3>Procedimientos e Interconsultas</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Interconsultas</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Toda interconsulta de rutina requiere trámite y aprobación administrativa.</li>
+              <li>Los procedimientos de rutina de UTI una vez ingresado el paciente (<strong>intubación, vía central, vía arterial, sonda nasogástrica y vesical</strong>) <strong>no requieren</strong> aprobación administrativa.</li>
+              <li><strong>Ningún procedimiento vida salvante requiere aprobación administrativa</strong> (médico o quirúrgico).</li>
+              <li>Otros procedimientos mayores no inmediatos se tramitarán por vía administrativa (seguro o medios propios), salvo que se transformen en emergencias.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-personal" class="sec-card" data-cats="medicos enfermeria">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 11 · Organigrama</span>
+              <h3>Personal del Área</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Personal</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li><strong>Médicos especialistas en Medicina Crítica:</strong> 6 de adultos y 4 pediátricos.</li>
+              <li><strong>Médicos residentes:</strong> 6 Residentes Asistenciales (guardias 24 h cada 6 días) + 1 Residente Asistencial de Medicina Hospitalaria (lunes a viernes, 7 am a 4 pm).</li>
+              <li><strong>Médicos Especialistas Interconsultantes</strong> (según el caso).</li>
+              <li><strong>Enfermería:</strong> guardias de 24 h por equipos, bajo Coordinadora de UTI y líder enfermera por turno.</li>
+              <li><strong>Transportador de pacientes:</strong> 1 por guardia de 24 h (reporta a Enfermería).</li>
+              <li><strong>Aseadora:</strong> 1 por guardia de 24 h (Servicios Generales, supervisada por líder de enfermería).</li>
+              <li><strong>Ejecutiva de Admisión:</strong> lunes a viernes, 8:00 a. m. a 5:00 p. m.</li>
+              <li>Servicios de apoyo frecuentes: Técnico Radiólogo, Nutricionista, Fisioterapeuta, Técnico de Ecocardiografía, Auxiliar de Farmacia, Hemoterapista.</li>
+            </ul>
+            <p>La máxima autoridad médica de la UTI es el <strong>Coordinador Médico de la Unidad de Terapia Intensiva</strong>, representado en cada guardia por el <strong>Intensivista de Guardia</strong>.</p>
+          </div>
+        </article>
+
+        <article id="sec-enfermeria" class="sec-card" data-cats="enfermeria">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 12 · Rol Asistencial</span>
+              <h3>Normativa Aplicable al Personal de Enfermería</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Enfermería</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Perfil deseado: Licenciada(o) en Enfermería con postgrado o diplomado en cuidados críticos.</li>
+              <li>Acceso y salida exclusivamente por la <strong>puerta 8</strong>.</li>
+              <li>Cambio obligatorio en Vestier al color característico de la Unidad; prohibido deambular con él fuera de UTI.</li>
+              <li><strong>Ratio obligatorio:</strong> <strong>2 enfermeras por cada paciente crítico</strong> y <strong>1 enfermera por cada paciente de cuidados intermedios</strong> en cada turno (garantizando reposo obligatorio nocturno).</li>
+              <li>Cada grupo tiene un(a) líder responsable de su personal, del transportador y de supervisar a la aseadora.</li>
+              <li>Entrega de guardia a las <strong>7:00 a. m.</strong> en revista (incluye al transportador). La líder entrante solicita medicamentos y material médico quirúrgico según consumo del día anterior.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-transportadores" class="sec-card" data-cats="enfermeria">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 13 · Rol de Apoyo</span>
+              <h3>Normativa Aplicable a los Transportadores</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Apoyo</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Acceso y salida exclusivamente por la <strong>puerta 8</strong>, con cambio de vestimenta en Vestier (no deambular con ella fuera de UTI).</li>
+              <li>Uno por turno de 24 h bajo supervisión directa de la líder de enfermería. Entrada: <strong>7:00 a. m.</strong> (presencia la revista y entrega novedades al sustituto).</li>
+              <li>Apoya traslado de pacientes, movilización en cama, estudios (Rx) y desplazamientos externos de muestras u órdenes.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-aseadoras" class="sec-card" data-cats="enfermeria">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 14 · Higiene y Bioseguridad</span>
+              <h3>Normativa Aplicable a las Aseadoras</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Apoyo</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Acceso y salida exclusivamente por la <strong>puerta 8</strong>, vestimenta de Gerencia de Operaciones cambiada en Vestier.</li>
+              <li>Una por turno de 24 h; depende de Gerencia de Operaciones pero está bajo supervisión diaria de la líder de enfermería.</li>
+              <li>Entrada: <strong>7:00 a. m.</strong> (recibe novedades del relevo). Solicita insumos a Gerencia de Operaciones. Excepcionalmente apoya traslados urgentes de muestras u órdenes a falta de transportador.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-ejecutiva" class="sec-card" data-cats="enfermeria egreso">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 15 · Gestión Administrativa</span>
+              <h3>Normativa Aplicable a la Ejecutiva de Admisión</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Admisión</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Horario: lunes a viernes de <strong>8:00 a. m. a 5:00 p. m.</strong>, depende de la Unidad de Admisión.</li>
+              <li>Debe permanecer en el <em>Front Desk</em>; <strong>no debe ingresar al área de la Unidad bajo ningún concepto</strong> (comunicación vía telefónica).</li>
+              <li>Lleva el registro de ingresos y egresos, control del correo electrónico de la Unidad, canaliza informes médicos a Admisión y redacta correspondencia de Coordinación.</li>
+              <li>Aclara o canaliza dudas de familiares, <strong>sin estar autorizada en ningún caso</strong> a suministrar información clínica o de manejo médico.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-no-adscrito" class="sec-card" data-cats="infraestructura enfermeria">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 16 · Servicios Externos</span>
+              <h3>Personal no Adscrito al Área de UTI</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Bioseguridad</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <p>Incluye Técnicos Radiólogos, Hemoterapistas, Fisioterapeutas, Nutricionistas, Ecocardiografistas, Auxiliares de Farmacia y mantenimiento.</p>
+            <ul>
+              <li>Acceso y salida por <strong>puerta 8</strong> (salvedad: equipos grandes como Rx portátil entran por la puerta doble batiente norte-sur y luego el técnico se cambia por puerta 8).</li>
+              <li>Cambio en Vestier o uso de material desechable. Debe informar su presencia y permanecer el tiempo mínimo necesario.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-residentes" class="sec-card" data-cats="medicos historia">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 17 · Guardia Médica</span>
+              <h3>Normativa Aplicable a Médicos Residentes</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Médicos</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <p>Cobertura: 2 residentes L-V de 7 am a 4 pm, y 1 residente en los restantes turnos (6 asistenciales c/6 días + 1 Medicina Hospitalaria L-V).</p>
+            <ul>
+              <li>Supervisión directa del Especialista en Medicina Crítica de turno. Acceso exclusivo por <strong>puerta de Médicos</strong> con cambio de vestimenta en Vestier.</li>
+              <li>Llegada <strong>7:00 a. m.</strong> Entrega paciente por paciente (sin atajos). De 7 a 8 am evalúa pacientes, entrega informes del turno saliente a la Ejecutiva y espera revista.</li>
+              <li>Revisa concordancia entre hoja de UTI y Órdenes Médicas; verifica estatus administrativo de estudios e interconsultas pendientes.</li>
+              <li>Solo cumple órdenes del especialista del área, salvo circunstancias excepcionales.</li>
+              <li>Exámenes de laboratorio/radiología obligatoriamente por <strong>Softpro</strong>. Órdenes diarias o especiales matutinas se solicitan a admisión en la noche.</li>
+              <li><strong>Rx de tórax matutina: 5:00 a. m.</strong> (el residente vela por su cumplimiento).</li>
+              <li><strong>Informe evolutivo diario:</strong> entregar a Admisión <strong>antes de las 9:00 a. m.</strong> con <strong>firma y sello húmedo</strong> del especialista (<strong>no escaneados</strong>).</li>
+              <li><strong>Reporte diario en el chat de la unidad:</strong> fecha, hora, identificación del paciente, diagnósticos actualizados, examen físico por sistemas y plan (además de foto de laboratorios, Rx, monitor y pantalla del ventilador al recibir guardia).</li>
+              <li>A todo paciente en <strong>ventilación mecánica</strong> se le realizará <strong>diariamente</strong> control <strong>electrocardiográfico y radiológico de tórax</strong>.</li>
+              <li>Actividades docentes conjuntas con enfermería: <strong>jueves de 2:00 a 3:00 p. m.</strong></li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-intensivistas" class="sec-card" data-cats="medicos egreso">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 18 · Responsabilidad Médica</span>
+              <h3>Normativa Aplicable a Médicos Intensivistas</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Médicos</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Desde el ingreso a UTI, el Médico Intensivista asume la <strong>responsabilidad sobre las decisiones de manejo médico</strong> (asesorado por otras especialidades cuando lo considere necesario).</li>
+              <li>Es el responsable de decidir el <strong>ingreso</strong> y el <strong>egreso</strong> de la Unidad.</li>
+              <li>Acceso exclusivo por <strong>puerta de Médicos</strong>; cambio en Vestier o uso de material desechable.</li>
+              <li>Periodicidad de guardia: actualmente 24 horas cada 6 días.</li>
+              <li>Revisa el informe médico evolutivo diario redactado por el residente saliente, lo firma y coloca <strong>sello húmedo</strong> para entrega a Admisión <strong>antes de las 9:00 a. m.</strong></li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-interconsultantes" class="sec-card" data-cats="medicos">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 19 · Interconsultas Especializadas</span>
+              <h3>Normativa Aplicable a Médicos Interconsultantes</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Médicos</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ul>
+              <li>Al ingresar a UTI, el seguimiento por especialidad queda sustituido por interconsultas oportunas según evaluación clínica (salvedad: procedimientos repetitivos complejos como curas complicadas o derivaciones ventriculoperitoneales).</li>
+              <li>Acceso exclusivo por <strong>puerta de Médicos</strong>; cambio en Vestier o uso recomendable de material desechable.</li>
+              <li>Responder interconsultas a la brevedad y canalizar informes ante la Ejecutiva de Admisión de UTI (o Admisión de Emergencia fuera de horario regular).</li>
+            </ul>
+          </div>
+        </article>
+
+        <article id="sec-historia" class="sec-card" data-cats="historia medicos enfermeria">
+          <div class="sec-head" onclick="toggleCard(this)">
+            <div class="sec-title-wrap">
+              <span class="sec-kicker">Sección 20 · Documentación y Auditoría</span>
+              <h3>Sobre la Historia Clínica</h3>
+            </div>
+            <div class="sec-meta"><span class="tag">Historia Clínica</span><span class="chev">▼</span></div>
+          </div>
+          <div class="sec-body">
+            <ol>
+              <li>El personal de la UTI es responsable de la integridad de la Historia Clínica del paciente ingresado.</li>
+              <li>Todas las partes de la Historia Clínica (en papel o digital) deben estar adecuadamente identificadas y completas.</li>
+              <li>Toda evolución, interconsulta, solicitud u orden médica debe estar avalada por la firma del médico responsable (igual aplica para notas de enfermería).</li>
+              <li>Toda indicación terapéutica asentada en la sábana evolutiva debe estar respaldada en las Órdenes Médicas con firma. Las órdenes verbales se reducen al mínimo y solo en crisis (asentándose por escrito una vez solventada).</li>
+              <li><strong>Queda proscrito el empleo de correctores líquidos (Tipex)</strong> en cualquier sección de la Historia Clínica física.</li>
+              <li>Solo se admiten abreviaturas estandarizadas aprobadas por Coordinación de UCI; se sugiere el <em>Diccionario de Siglas Médicas de SEDOM</em> (<code>http://diccionario.sedom.es/</code>).</li>
+            </ol>
+            <div class="callout callout-info">
+              Lo no establecido o previsto en la presente normativa deberá ser consultado con la <strong>Coordinadora de la Unidad</strong> o con el <strong>Coordinador Médico de la Unidad de Terapia Intensiva</strong>.
+            </div>
+          </div>
+        </article>
+
+        <div id="annexes-container"></div>
+      </div>
+
+      <footer class="doc-footer">
+        <strong>Hospital de Clínicas del Este (HCE)</strong> · Unidad de Terapia Intensiva · Normativa Preliminar Versión 5 (JC/JGB — 2025)<br />
+        Documento HTML interactivo generado para búsqueda instantánea, consulta por secciones e impresión.
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    var activeCat = 'all';
+    var hlMatches = [];
+    var hlIndex = -1;
+
+    function toggleCard(headEl) {
+      var card = headEl.parentNode;
+      card.classList.toggle('collapsed');
+      var chev = headEl.querySelector('.chev');
+      if (chev) chev.textContent = card.classList.contains('collapsed') ? '▶' : '▼';
+    }
+
+    function toggleAll(collapse) {
+      var cards = document.querySelectorAll('.sec-card');
+      for (var i = 0; i < cards.length; i++) {
+        if (collapse) cards[i].classList.add('collapsed');
+        else cards[i].classList.remove('collapsed');
+        var chev = cards[i].querySelector('.chev');
+        if (chev) chev.textContent = collapse ? '▶' : '▼';
+      }
+    }
+
+    function setCategory(cat, btn) {
+      activeCat = cat;
+      var btns = document.querySelectorAll('.flt-btn');
+      for (var i = 0; i < btns.length; i++) btns[i].classList.remove('active');
+      if (btn) btn.classList.add('active');
+      applyFilters();
+    }
+
+    function clearHighlights() {
+      var marks = document.querySelectorAll('mark.hl');
+      for (var i = 0; i < marks.length; i++) {
+        var m = marks[i];
+        var txt = document.createTextNode(m.textContent);
+        if (m.parentNode) m.parentNode.replaceChild(txt, m);
+      }
+      hlMatches = [];
+      hlIndex = -1;
+    }
+
+    function highlightInElement(el, term) {
+      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+      var nodes = [];
+      var n;
+      var lower = term.toLowerCase();
+      while ((n = walker.nextNode())) {
+        if (!n.nodeValue || !n.nodeValue.trim()) continue;
+        var pTag = n.parentNode ? n.parentNode.nodeName.toUpperCase() : '';
+        if (pTag === 'SCRIPT' || pTag === 'STYLE' || pTag === 'MARK') continue;
+        if (n.nodeValue.toLowerCase().indexOf(lower) !== -1) nodes.push(n);
+      }
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        var val = node.nodeValue;
+        var valLow = val.toLowerCase();
+        var frag = document.createDocumentFragment();
+        var pos = 0;
+        var idx;
+        while ((idx = valLow.indexOf(lower, pos)) !== -1) {
+          if (idx > pos) frag.appendChild(document.createTextNode(val.slice(pos, idx)));
+          var mk = document.createElement('mark');
+          mk.className = 'hl';
+          mk.textContent = val.slice(idx, idx + term.length);
+          frag.appendChild(mk);
+          hlMatches.push(mk);
+          pos = idx + term.length;
+        }
+        if (pos < val.length) frag.appendChild(document.createTextNode(val.slice(pos)));
+        if (node.parentNode) node.parentNode.replaceChild(frag, node);
+      }
+    }
+
+    function applyFilters() {
+      clearHighlights();
+      var q = String((document.getElementById('search-input') || {}).value || '').trim();
+      var qLow = q.toLowerCase();
+      var cards = document.querySelectorAll('.sec-card');
+      var visible = 0;
+      for (var i = 0; i < cards.length; i++) {
+        var c = cards[i];
+        var cats = (c.getAttribute('data-cats') || '').split(/\s+/);
+        var catOk = activeCat === 'all' || cats.indexOf(activeCat) !== -1;
+        var txtOk = !qLow || (c.textContent || '').toLowerCase().indexOf(qLow) !== -1;
+        if (catOk && txtOk) {
+          c.classList.remove('hidden');
+          visible++;
+          if (qLow) {
+            c.classList.remove('collapsed');
+            var chev = c.querySelector('.chev');
+            if (chev) chev.textContent = '▼';
+            var body = c.querySelector('.sec-body');
+            if (body) highlightInElement(body, q);
+          }
+        } else {
+          c.classList.add('hidden');
+        }
+      }
+      var counter = document.getElementById('match-counter');
+      if (counter) {
+        counter.textContent = qLow
+          ? (hlMatches.length + ' coinc. en ' + visible + ' sec.')
+          : (visible + ' secciones');
+      }
+      if (hlMatches.length > 0) {
+        hlIndex = 0;
+        hlMatches[0].classList.add('current');
+      }
+    }
+
+    function jumpMatch(delta) {
+      if (!hlMatches.length) return;
+      if (hlIndex >= 0 && hlMatches[hlIndex]) hlMatches[hlIndex].classList.remove('current');
+      hlIndex = (hlIndex + delta + hlMatches.length) % hlMatches.length;
+      var target = hlMatches[hlIndex];
+      target.classList.add('current');
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function clearSearch() {
+      var inp = document.getElementById('search-input');
+      if (inp) inp.value = '';
+      applyFilters();
+    }
+
+    (function loadSafeAnnexes() {
+      try {
+        var raw = window.localStorage.getItem('hce_normativa_annexes_v1');
+        if (!raw) return;
+        var list = JSON.parse(raw);
+        if (!Array.isArray(list) || !list.length) return;
+        var container = document.getElementById('annexes-container');
+        var tocList = document.getElementById('toc-annex-list');
+        var allowedTags = { P:1, H3:1, H4:1, UL:1, OL:1, LI:1, TABLE:1, THEAD:1, TBODY:1, TR:1, TH:1, TD:1, BLOCKQUOTE:1, STRONG:1, B:1, EM:1, I:1, BR:1, HR:1, DIV:1, SPAN:1, CODE:1 };
+        function cleanHtml(htmlStr) {
+          var tmpl = document.createElement('template');
+          tmpl.innerHTML = String(htmlStr || '');
+          function walk(node) {
+            var kids = Array.prototype.slice.call(node.childNodes);
+            for (var k = 0; k < kids.length; k++) {
+              var ch = kids[k];
+              if (ch.nodeType === 1) {
+                if (!allowedTags[ch.tagName]) {
+                  ch.parentNode.removeChild(ch);
+                  continue;
+                }
+                var attrs = Array.prototype.slice.call(ch.attributes);
+                for (var a = 0; a < attrs.length; a++) {
+                  var nm = attrs[a].name.toLowerCase();
+                  if (nm !== 'class' && nm !== 'colspan' && nm !== 'rowspan') ch.removeAttribute(attrs[a].name);
+                }
+                walk(ch);
+              }
+            }
+          }
+          walk(tmpl.content);
+          return tmpl.innerHTML;
+        }
+        list.forEach(function (doc, idx) {
+          var artId = 'sec-anexo-' + (idx + 1);
+          var art = document.createElement('article');
+          art.id = artId;
+          art.className = 'sec-card';
+          art.setAttribute('data-cats', 'anexo ' + String(doc.audience || '').toLowerCase());
+          var head = document.createElement('div');
+          head.className = 'sec-head';
+          head.onclick = function () { toggleCard(head); };
+          var tw = document.createElement('div');
+          tw.className = 'sec-title-wrap';
+          var kick = document.createElement('span');
+          kick.className = 'sec-kicker';
+          kick.textContent = 'Anexo Oficial · ' + (doc.category || 'General');
+          var h3 = document.createElement('h3');
+          h3.textContent = doc.title || ('Anexo ' + (idx + 1));
+          tw.appendChild(kick); tw.appendChild(h3);
+          var meta = document.createElement('div');
+          meta.className = 'sec-meta';
+          var tg = document.createElement('span');
+          tg.className = 'tag tag-annex';
+          tg.textContent = 'Anexo';
+          var chev = document.createElement('span');
+          chev.className = 'chev';
+          chev.textContent = '▼';
+          meta.appendChild(tg); meta.appendChild(chev);
+          head.appendChild(tw); head.appendChild(meta);
+          var body = document.createElement('div');
+          body.className = 'sec-body';
+          body.innerHTML = cleanHtml(doc.htmlContent || '');
+          art.appendChild(head); art.appendChild(body);
+          container.appendChild(art);
+          if (tocList) {
+            var lnk = document.createElement('a');
+            lnk.href = '#' + artId;
+            lnk.textContent = 'Anexo: ' + (doc.title || ('Documento ' + (idx + 1)));
+            tocList.appendChild(lnk);
+          }
+        });
+        applyFilters();
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

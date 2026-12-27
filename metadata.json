@@ -1,0 +1,8 @@
+{
+  "name": "HCE Terapia Intensiva",
+  "description": "Intranet clínica y sistema integral de gestión de la Unidad de Terapia Intensiva (UTI) del Hospital de Clínicas del Este, Isla de Margarita.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

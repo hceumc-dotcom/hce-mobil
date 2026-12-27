@@ -1,0 +1,1549 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Bell,
+  Check,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Home,
+  Laptop,
+  MessageSquare,
+  RefreshCw,
+  Send,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Upload,
+  UserCheck,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { convertImageToWebP } from '../../utils/imageToWebp';
+import {
+  renderLauncherIconDataUrl,
+  syncNativeAppBadge,
+  updateDynamicHeadIcons,
+  updateDynamicManifestLink,
+} from '../../utils/launcherIconGenerator';
+import { OfflineIndicator } from './OfflineIndicator';
+import { PWAInstallButton } from './PWAInstallButton';
+import {
+  DEFAULT_LAUNCHER_CONFIG,
+  STAFF_PRESETS,
+  UNIT_PRESETS,
+  type LauncherConfig,
+  type LauncherSection,
+  type LauncherSummaryResponse,
+} from './types';
+
+const STORAGE_KEY = 'hce_mobile_launcher_config_v1';
+const TARGET_EXEC_URL =
+  'https://script.google.com/macros/s/AKfycbwAD-o41P-omlKFHjyuR9WzgDMP5AGkcck5ljNogV64SOrk6svavGqDbF539HL-UsIx/exec';
+
+function loadInitialConfig(): LauncherConfig {
+  let saved: Partial<LauncherConfig> = {};
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      saved = JSON.parse(raw) as Partial<LauncherConfig>;
+    }
+  } catch {
+    saved = {};
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const urlUnit = params.get('unit');
+  const urlMode = params.get('mode');
+  const urlEmail = params.get('email');
+  const urlApi = params.get('api');
+  const envApi = (import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_GAS_API_URL || '';
+  const normalizedUnit = urlUnit
+    ? urlUnit.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)
+    : undefined;
+  const matchedPreset = normalizedUnit
+    ? UNIT_PRESETS.find((p) => p.code === normalizedUnit)
+    : undefined;
+  const safeApiUrl = (raw: string | null | undefined): string => {
+    const trimmed = String(raw || '').trim();
+    return /^https:\/\//i.test(trimmed) ? trimmed : '';
+  };
+
+  return {
+    ...DEFAULT_LAUNCHER_CONFIG,
+    ...saved,
+    unitCode: normalizedUnit || saved.unitCode || DEFAULT_LAUNCHER_CONFIG.unitCode,
+    unitName:
+      matchedPreset?.name || saved.unitName || DEFAULT_LAUNCHER_CONFIG.unitName,
+    badgeMode:
+      urlMode === 'doctor' || urlMode === 'total'
+        ? urlMode
+        : saved.badgeMode || DEFAULT_LAUNCHER_CONFIG.badgeMode,
+    userEmail:
+      (urlEmail && urlEmail.includes('@') ? urlEmail.trim().toLowerCase() : '') ||
+      saved.userEmail ||
+      DEFAULT_LAUNCHER_CONFIG.userEmail,
+    gasApiUrl: safeApiUrl(urlApi) || safeApiUrl(saved.gasApiUrl) || safeApiUrl(envApi),
+  };
+}
+
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Hace un momento';
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `Hace ${min} min`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `Hace ${hrs} h`;
+  const days = Math.floor(hrs / 24);
+  return `Hace ${days} d`;
+}
+
+interface MobileLauncherAppProps {
+  onExitToWorkbench?: () => void;
+  standaloneMode?: boolean;
+}
+
+const BASE_ASSET =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+  '/';
+
+export function MobileLauncherApp({
+  onExitToWorkbench,
+  standaloneMode = false,
+}: MobileLauncherAppProps) {
+  const [config, setConfig] = useState<LauncherConfig>(() => loadInitialConfig());
+  const [section, setSection] = useState<LauncherSection>('home');
+  const [summary, setSummary] = useState<LauncherSummaryResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string>('');
+  const [iconPreviewUrl, setIconPreviewUrl] = useState<string>(`${BASE_ASSET}pwa-512x512.png`);
+  const [badgeApiSupported, setBadgeApiSupported] = useState<boolean>(false);
+
+  // Estado de aprobación de sesiones de escritorio
+  const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
+  const [approvalFeedback, setApprovalFeedback] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
+  const [respondingId, setRespondingId] = useState<string | null>(null);
+  const [demoChallenge, setDemoChallenge] = useState<{
+    challengeId: string;
+    code: string;
+    deviceInfo: string;
+  } | null>(null);
+  const [creatingDemo, setCreatingDemo] = useState<boolean>(false);
+
+  // Estado del compositor de mensajería
+  const [draftMsg, setDraftMsg] = useState<string>('');
+  const [draftPriority, setDraftPriority] = useState<'normal' | 'urgent'>('normal');
+  const [sendingMsg, setSendingMsg] = useState<boolean>(false);
+  const [msgFeedback, setMsgFeedback] = useState<string>('');
+
+  // Estado de configuración y logo WebP
+  const [logoStatus, setLogoStatus] = useState<string>('');
+  const [notifPerm, setNotifPerm] = useState<string>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+  );
+  const [popupChallengeId, setPopupChallengeId] = useState<string | null>(null);
+  const [dismissedPopupIds, setDismissedPopupIds] = useState<Record<string, boolean>>({});
+  const prevPendingIdsRef = useRef<Set<string>>(new Set());
+
+  const saveConfig = useCallback((patch: Partial<LauncherConfig>) => {
+    setConfig((prev) => {
+      const next: LauncherConfig = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignorar errores de cuota de almacenamiento
+      }
+      return next;
+    });
+  }, []);
+
+  const showPhonePopupNotification = useCallback(
+    async (item: { challengeId: string; deviceInfo: string; networkLabel: string }) => {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const opts = {
+        body: `${item.deviceInfo} · ${item.networkLabel}\nToca para autorizar o bloquear sin entrar al correo.`,
+        icon: `${BASE_ASSET}pwa-192x192.png`,
+        badge: `${BASE_ASSET}pwa-192x192.png`,
+        tag: `hce-auth-${item.challengeId}`,
+        renotify: true,
+        requireInteraction: true,
+        data: {
+          challengeId: item.challengeId,
+          openUrl: `${BASE_ASSET}?launcher=1`,
+        },
+        actions: [
+          { action: 'approve', title: 'Sí, soy yo' },
+          { action: 'deny', title: 'No fui yo' },
+        ],
+      } as NotificationOptions;
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.ready;
+          if (reg && typeof reg.showNotification === 'function') {
+            await reg.showNotification(`HCE ${config.unitCode} · ¿Eres tú?`, opts);
+            return;
+          }
+        }
+      } catch {
+        // Fallback a Notification estándar si SW no está listo
+      }
+      try {
+        new Notification(`HCE ${config.unitCode} · ¿Eres tú?`, {
+          body: `${item.deviceInfo} (${item.networkLabel})`,
+          icon: `${BASE_ASSET}pwa-192x192.png`,
+        });
+      } catch {
+        // Navegador móvil restringe Notification fuera de SW
+      }
+    },
+    [config.unitCode]
+  );
+
+  const fetchSummary = useCallback(
+    async (silent = false) => {
+      if (!silent) setRefreshing(true);
+      try {
+        const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+        const qs = new URLSearchParams({
+          ...(useGas ? { action: 'launcherSummary' } : {}),
+          unit: config.unitCode,
+          mode: config.badgeMode,
+          email: config.userEmail,
+          doctorName: config.userName,
+        });
+        const endpoint = useGas
+          ? `${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`
+          : `/api/launcher/summary?${qs.toString()}`;
+        const res = await fetch(endpoint);
+        const data = (await res.json()) as LauncherSummaryResponse & { error?: string };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'No se pudo consultar el resumen de la unidad.');
+        }
+        setSummary(data);
+        setErrorMsg('');
+
+        // Abrir popup emergente en el teléfono y disparar notificación nativa al llegar nueva solicitud
+        const currentIds = new Set(data.pendingApprovals.map((p) => p.challengeId));
+        for (const item of data.pendingApprovals) {
+          if (!prevPendingIdsRef.current.has(item.challengeId)) {
+            setPopupChallengeId(item.challengeId);
+            if (config.notifyOnAuthRequest) {
+              showPhonePopupNotification(item);
+            }
+          }
+        }
+        if (popupChallengeId && !currentIds.has(popupChallengeId)) {
+          setPopupChallengeId(null);
+        }
+        prevPendingIdsRef.current = currentIds;
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Sin conexión con el servidor de la unidad.'
+        );
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [
+      config.gasApiUrl,
+      config.unitCode,
+      config.badgeMode,
+      config.userEmail,
+      config.userName,
+      config.notifyOnAuthRequest,
+      popupChallengeId,
+      showPhonePopupNotification,
+    ]
+  );
+
+  // Escuchar clics desde el Service Worker (popup nativo del teléfono)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (ev: MessageEvent) => {
+      const msg = ev.data || {};
+      if (msg.type === 'HCE_OPEN_APPROVALS' || msg.type === 'HCE_VERIFY_NOTIFICATION_ACTION') {
+        setSection('approvals');
+        if (msg.challengeId) {
+          setPopupChallengeId(String(msg.challengeId));
+          setDismissedPopupIds((prev) => ({ ...prev, [String(msg.challengeId)]: false }));
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
+
+  useEffect(() => {
+    fetchSummary(false);
+    const id = window.setInterval(() => fetchSummary(true), 4000);
+    return () => window.clearInterval(id);
+  }, [fetchSummary]);
+
+  const badgeCount = summary ? summary.activeBadgeCount : 0;
+
+  // Regenerar icono PNG dinámico y sincronizar Badging API + manifest
+  useEffect(() => {
+    let active = true;
+    renderLauncherIconDataUrl({
+      logoUrl: config.logoUrl,
+      unitCode: config.unitCode,
+      badgeCount,
+      showBadge: config.showBadge,
+      size: 512,
+      primaryColor: config.primaryColor,
+      accentColor: config.accentColor,
+    })
+      .then((url) => {
+        if (!active) return;
+        setIconPreviewUrl(url);
+        updateDynamicHeadIcons(url, config.unitCode, config.showBadge ? badgeCount : 0);
+      })
+      .catch(() => {
+        if (active) setIconPreviewUrl(`${BASE_ASSET}pwa-512x512.png`);
+      });
+
+    updateDynamicManifestLink(config.unitCode, config.unitName, config.badgeMode, Boolean(config.gasApiUrl));
+    syncNativeAppBadge(badgeCount, config.showBadge).then((ok) => {
+      if (active) setBadgeApiSupported(ok);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    config.logoUrl,
+    config.unitCode,
+    config.unitName,
+    config.badgeMode,
+    config.showBadge,
+    config.primaryColor,
+    config.accentColor,
+    badgeCount,
+  ]);
+
+  const handleDownloadIcon = async () => {
+    try {
+      const dataUrl = await renderLauncherIconDataUrl({
+        logoUrl: config.logoUrl,
+        unitCode: config.unitCode,
+        badgeCount,
+        showBadge: config.showBadge,
+        size: 512,
+        primaryColor: config.primaryColor,
+        accentColor: config.accentColor,
+      });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `HCE-${config.unitCode}-icono.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch {
+      setLogoStatus('No se pudo exportar el ícono PNG.');
+    }
+  };
+
+  const handleLogoUpload = async (file: File | null) => {
+    if (!file) return;
+    setLogoStatus('Optimizando imagen a WebP...');
+    try {
+      const result = await convertImageToWebP(file, {
+        maxDimension: 640,
+        quality: 0.88,
+      });
+      saveConfig({ logoUrl: result.dataUrl });
+      const savedPct = Math.max(0, Math.round(result.savedPercent));
+      setLogoStatus(
+        savedPct > 0
+          ? `Logo actualizado en WebP (${savedPct}% más liviano).`
+          : 'Logo actualizado correctamente.'
+      );
+    } catch (err) {
+      setLogoStatus(
+        err instanceof Error ? err.message : 'Formato de imagen no compatible.'
+      );
+    }
+  };
+
+  const handleCreateDemoDesktopRequest = async (origin: 'hospital' | 'external') => {
+    setCreatingDemo(true);
+    try {
+      const deviceInfo =
+        origin === 'hospital'
+          ? 'Estación Enfermería · Piso 2 (Chrome)'
+          : 'Computadora Portátil Externa (Firefox)';
+      const res = await fetch('/api/session/verify-challenge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userEmail: config.userEmail,
+          deviceInfo,
+          networkOrigin: origin,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setDemoChallenge({
+          challengeId: data.challengeId,
+          code: data.code,
+          deviceInfo,
+        });
+        setSection('approvals');
+        await fetchSummary(true);
+      }
+    } finally {
+      setCreatingDemo(false);
+    }
+  };
+
+  const handleDecision = async (challengeId: string, decision: 'approve' | 'deny') => {
+    const code = (codeInputs[challengeId] || '').trim();
+    if (code.length !== 6) {
+      setApprovalFeedback((prev) => ({
+        ...prev,
+        [challengeId]: {
+          ok: false,
+          text: 'Ingresa los 6 dígitos mostrados en la computadora.',
+        },
+      }));
+      return;
+    }
+    setRespondingId(challengeId);
+    try {
+      const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+      const res = useGas
+        ? await fetch(config.gasApiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'verifyRespond', challengeId, code, decision }),
+          })
+        : await fetch('/api/session/verify-respond', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ challengeId, code, decision }),
+          });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setApprovalFeedback((prev) => ({
+          ...prev,
+          [challengeId]: {
+            ok: decision === 'approve',
+            text:
+              decision === 'approve'
+                ? 'Sesión de escritorio autorizada.'
+                : 'Acceso bloqueado correctamente.',
+          },
+        }));
+        if (demoChallenge?.challengeId === challengeId) {
+          setDemoChallenge(null);
+        }
+        if (popupChallengeId === challengeId) {
+          setPopupChallengeId(null);
+        }
+        window.setTimeout(() => fetchSummary(true), 500);
+      } else {
+        setApprovalFeedback((prev) => ({
+          ...prev,
+          [challengeId]: {
+            ok: false,
+            text: data.error || 'No se pudo validar el código.',
+          },
+        }));
+      }
+    } catch {
+      setApprovalFeedback((prev) => ({
+        ...prev,
+        [challengeId]: { ok: false, text: 'Error de red al enviar la respuesta.' },
+      }));
+    } finally {
+      setRespondingId(null);
+    }
+  };
+
+  const handleAck = async (type: 'message' | 'alert', id: string) => {
+    try {
+      await fetch('/api/launcher/messages/ack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, id, email: config.userEmail }),
+      });
+      await fetchSummary(true);
+    } catch {
+      // Silencioso; el usuario puede reintentar en el siguiente toque
+    }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = draftMsg.trim();
+    if (!clean) return;
+    setSendingMsg(true);
+    setMsgFeedback('');
+    try {
+      const res = await fetch('/api/launcher/messages/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          unit: config.unitCode,
+          body: clean,
+          priority: draftPriority,
+          senderName: config.userName,
+          email: config.userEmail,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setMsgFeedback(data.error || 'No se pudo enviar el mensaje.');
+        return;
+      }
+      setDraftMsg('');
+      setDraftPriority('normal');
+      setMsgFeedback('Mensaje enviado al equipo de la unidad.');
+      await fetchSummary(true);
+    } catch {
+      setMsgFeedback('Error de conexión al enviar el mensaje.');
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
+  const handleRequestNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      setNotifPerm('unsupported');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPerm(perm);
+    } catch {
+      setNotifPerm(Notification.permission);
+    }
+  };
+
+  const navItems = useMemo(
+    () => [
+      { key: 'home' as LauncherSection, label: 'Inicio', icon: Home, count: 0 },
+      {
+        key: 'approvals' as LauncherSection,
+        label: 'Accesos',
+        icon: ShieldCheck,
+        count: summary?.pendingApprovalsCount || 0,
+      },
+      {
+        key: 'messages' as LauncherSection,
+        label: 'Mensajes',
+        icon: MessageSquare,
+        count: (summary?.unreadMessages || 0) + (summary?.activeAlertsCount || 0),
+      },
+      { key: 'settings' as LauncherSection, label: 'Ajustes', icon: Settings, count: 0 },
+    ],
+    [summary]
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <OfflineIndicator />
+
+      {/* Top App Bar (54px sticky — compact mobile cap) */}
+      <header className="sticky top-0 z-30 h-[54px] bg-[#0B2D52] text-white border-b border-white/10">
+        <div className="max-w-6xl mx-auto h-full px-3 sm:px-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onExitToWorkbench && !standaloneMode && (
+              <button
+                type="button"
+                onClick={onExitToWorkbench}
+                aria-label="Volver al documento"
+                className="min-h-[44px] min-w-[44px] -ml-2 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            <img
+              src={config.logoUrl}
+              alt="HCE"
+              className="w-8 h-8 rounded-lg bg-white p-0.5 object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="font-display text-sm sm:text-base font-bold leading-tight truncate">
+                HCE {config.unitCode}
+              </div>
+              <div className="text-[11px] text-sky-200 leading-tight truncate">
+                {config.unitName}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <div className="hidden md:flex items-center gap-1 mr-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setSection(item.key)}
+                    className={`min-h-[40px] px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#0D9488] text-white'
+                        : 'text-sky-100 hover:bg-white/10'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                    {item.count > 0 && (
+                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                        {item.count > 99 ? '99+' : item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fetchSummary(false)}
+              aria-label="Actualizar datos"
+              className="min-h-[44px] min-w-[44px] rounded-full hover:bg-white/10 flex items-center justify-center"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-10">
+        {errorMsg && (
+          <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-medium text-amber-900 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* INICIO */}
+        {section === 'home' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Tarjeta del ícono dinámico estilo Android/iOS */}
+            <section className="lg:col-span-5 bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 flex flex-col items-center text-center shadow-sm">
+              <div className="w-full flex items-center justify-between text-xs text-slate-500 mb-4">
+                <span className="font-semibold text-slate-700">Vista previa en pantalla de inicio</span>
+                <span className="tabular-nums font-medium">
+                  {config.badgeMode === 'doctor' ? 'Mis pacientes' : 'Total área'}
+                </span>
+              </div>
+
+              <div className="bg-slate-100 rounded-3xl p-6 w-full flex flex-col items-center justify-center border border-slate-200/80">
+                <img
+                  src={iconPreviewUrl}
+                  alt={`Ícono HCE ${config.unitCode}`}
+                  className="w-28 h-28 sm:w-32 sm:h-32 rounded-[26px] shadow-xl object-cover"
+                />
+                <span className="mt-3 text-xs font-semibold text-slate-800">
+                  HCE {config.unitCode}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  {config.showBadge
+                    ? badgeCount === 1
+                      ? '1 paciente activo en insignia'
+                      : `${badgeCount} pacientes activos en insignia`
+                    : 'Círculo rojo oculto'}
+                </span>
+              </div>
+
+              <div className="w-full mt-5 space-y-2.5">
+                <PWAInstallButton unitCode={config.unitCode} />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadIcon}
+                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Descargar PNG</span>
+                  </button>
+                  <a
+                    href={TARGET_EXEC_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <span>Abrir portal</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              <p className="mt-4 text-[11px] text-slate-500 leading-relaxed text-left w-full">
+                {badgeApiSupported
+                  ? 'Tu dispositivo admite el círculo numérico nativo sobre el ícono instalado.'
+                  : 'En iOS 16.4+ y navegadores compatibles el número rojo aparece en el ícono nativo. En Android sin soporte numérico, la insignia siempre se refleja aquí y en el ícono descargable.'}
+              </p>
+            </section>
+
+            {/* Resumen clínico y accesos rápidos */}
+            <div className="lg:col-span-7 space-y-5">
+              {/* Alertas pendientes de autorización en escritorio */}
+              {summary && summary.pendingApprovalsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSection('approvals')}
+                  className="w-full text-left rounded-2xl bg-red-50 border border-red-200 p-4 flex items-center justify-between gap-3 hover:bg-red-100/70 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-[#DC2626] text-white flex items-center justify-center shrink-0">
+                      <ShieldAlert className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-red-950">
+                        {summary.pendingApprovalsCount === 1
+                          ? '1 solicitud de escritorio pendiente'
+                          : `${summary.pendingApprovalsCount} solicitudes de escritorio pendientes`}
+                      </div>
+                      <div className="text-xs text-red-800 truncate">
+                        Toca para aprobar o bloquear el acceso a tu sesión
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-red-700 shrink-0">Revisar →</span>
+                </button>
+              )}
+
+              {/* Selector rápido de conteo */}
+              <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Contador de la unidad
+                  </h2>
+                  <span className="text-xs text-slate-500">{config.userName}</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 mb-4">
+                  <button
+                    type="button"
+                    onClick={() => saveConfig({ badgeMode: 'total' })}
+                    className={`min-h-[76px] p-3.5 rounded-2xl border text-left transition-colors ${
+                      config.badgeMode === 'total'
+                        ? 'bg-[#0B2D52] border-[#0B2D52] text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <Users className="w-4 h-4 opacity-80" />
+                      <span className="text-2xl font-display font-extrabold tabular-nums">
+                        {loading ? '—' : summary?.totalPatients ?? 0}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold mt-1.5">Total en {config.unitCode}</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => saveConfig({ badgeMode: 'doctor' })}
+                    className={`min-h-[76px] p-3.5 rounded-2xl border text-left transition-colors ${
+                      config.badgeMode === 'doctor'
+                        ? 'bg-[#0D9488] border-[#0D9488] text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <UserCheck className="w-4 h-4 opacity-80" />
+                      <span className="text-2xl font-display font-extrabold tabular-nums">
+                        {loading ? '—' : summary?.doctorPatients ?? 0}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold mt-1.5">Mis pacientes</div>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 border-t border-slate-100 pt-3 text-center">
+                  <div>
+                    <div className="text-lg font-display font-bold text-red-700 tabular-nums">
+                      {summary?.criticalCount ?? 0}
+                    </div>
+                    <div className="text-[11px] text-slate-500">Críticos</div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-display font-bold text-[#0B2D52] tabular-nums">
+                      {summary?.ventilatedCount ?? 0}
+                    </div>
+                    <div className="text-[11px] text-slate-500">Ventilados</div>
+                  </div>
+                  <div>
+                    <div className="text-lg font-display font-bold text-[#0D9488] tabular-nums">
+                      {(summary?.unreadMessages ?? 0) + (summary?.activeAlertsCount ?? 0)}
+                    </div>
+                    <div className="text-[11px] text-slate-500">Avisos</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Lista resumida de pacientes del alcance seleccionado */}
+              <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    {config.badgeMode === 'doctor'
+                      ? 'Pacientes asignados como tratante'
+                      : `Pacientes ingresados en ${config.unitCode}`}
+                  </h3>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {summary?.patientsPreview.length ?? 0}
+                  </span>
+                </div>
+                {summary && summary.patientsPreview.length > 0 ? (
+                  <ul className="divide-y divide-slate-100">
+                    {summary.patientsPreview.map((p) => (
+                      <li
+                        key={p.id}
+                        className="px-5 min-h-[56px] flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-9 h-9 rounded-full bg-slate-100 text-[#0B2D52] text-xs font-bold flex items-center justify-center shrink-0">
+                            {p.initials}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-slate-900 truncate">
+                              {p.bedCode}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {p.ventilated ? 'Soporte ventilatorio' : 'Sin ventilación invasiva'}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`text-xs font-semibold shrink-0 ${
+                            p.severity === 'Crítico'
+                              ? 'text-red-700'
+                              : p.severity === 'Vigilancia'
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {p.severity}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    {config.badgeMode === 'doctor'
+                      ? 'No tienes pacientes asignados con este perfil en la unidad seleccionada.'
+                      : 'Sin pacientes activos registrados en esta unidad.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ACCESOS DE ESCRITORIO */}
+        {section === 'approvals' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-8 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900">
+                    Autenticación de computadoras de escritorio
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Aprueba o bloquea sesiones abiertas dentro o fuera de la red hospitalaria para
+                    evitar exposición de datos clínicos.
+                  </p>
+                </div>
+              </div>
+
+              {/* Tarjeta de ayuda cuando se genera una prueba desde esta misma pantalla */}
+              {demoChallenge && (
+                <div className="rounded-2xl bg-sky-50 border border-sky-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-[#0B2D52]">
+                      Prueba activa · Código mostrado en la pantalla del escritorio
+                    </div>
+                    <div className="text-xs text-slate-600 mt-0.5">{demoChallenge.deviceInfo}</div>
+                  </div>
+                  <div className="font-mono text-2xl font-extrabold tracking-[0.2em] text-[#0B2D52] tabular-nums">
+                    {demoChallenge.code}
+                  </div>
+                </div>
+              )}
+
+              {summary && summary.pendingApprovals.length > 0 ? (
+                <div className="space-y-4">
+                  {summary.pendingApprovals.map((item) => {
+                    const feedback = approvalFeedback[item.challengeId];
+                    const busy = respondingId === item.challengeId;
+                    const isExternal = item.networkLabel.toLowerCase().includes('externa');
+                    return (
+                      <article
+                        key={item.challengeId}
+                        className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-11 h-11 rounded-2xl bg-slate-100 text-[#0B2D52] flex items-center justify-center shrink-0">
+                            <Laptop className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <h3 className="text-sm font-bold text-slate-900">
+                              {item.deviceInfo}
+                            </h3>
+                            <p className="text-xs text-slate-600 mt-0.5 truncate">
+                              {item.userEmail}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs">
+                              <span
+                                className={`font-semibold ${
+                                  isExternal ? 'text-amber-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {item.networkLabel}
+                              </span>
+                              <span className="text-slate-400">•</span>
+                              <span className="text-slate-500 tabular-nums">
+                                Expira en {item.remainingSec} s
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor={`code-${item.challengeId}`}
+                            className="block text-xs font-semibold text-slate-700 mb-1.5"
+                          >
+                            Código de 6 dígitos mostrado en el escritorio
+                          </label>
+                          <input
+                            id={`code-${item.challengeId}`}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            placeholder="000000"
+                            value={codeInputs[item.challengeId] || ''}
+                            onChange={(e) => {
+                              const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                              setCodeInputs((prev) => ({
+                                ...prev,
+                                [item.challengeId]: digits,
+                              }));
+                            }}
+                            className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-lg font-bold tracking-[0.25em] text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDecision(item.challengeId, 'approve')}
+                            className="min-h-[48px] rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Sí, soy yo</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDecision(item.challengeId, 'deny')}
+                            className="min-h-[48px] rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-sm font-bold flex items-center justify-center gap-2"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>No fui yo</span>
+                          </button>
+                        </div>
+
+                        {feedback && (
+                          <div
+                            className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${
+                              feedback.ok
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : 'bg-red-50 text-red-800 border border-red-200'
+                            }`}
+                          >
+                            {feedback.text}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-2 shadow-sm">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    Sin solicitudes pendientes
+                  </h3>
+                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                    Cuando una computadora de escritorio intente reabrir tu sesión después de un
+                    cierre por inactividad, aparecerá aquí para que la autorices.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <aside className="lg:col-span-4 space-y-4">
+              <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  Probar flujo de autorización
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Genera una solicitud real para comprobar cómo se bloquea o autoriza una sesión
+                  en escritorio sin exponer la contraseña de Google.
+                </p>
+                <button
+                  type="button"
+                  disabled={creatingDemo}
+                  onClick={() => handleCreateDemoDesktopRequest('hospital')}
+                  className="min-h-[44px] w-full rounded-xl bg-[#0B2D52] hover:bg-[#071F3A] disabled:opacity-60 text-white text-xs font-bold"
+                >
+                  Simular red interna hospitalaria
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingDemo}
+                  onClick={() => handleCreateDemoDesktopRequest('external')}
+                  className="min-h-[44px] w-full rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-900 text-xs font-bold"
+                >
+                  Simular acceso desde red externa
+                </button>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {/* MENSAJERÍA Y ALERTAS */}
+        {section === 'messages' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-8 space-y-4">
+              {/* Alertas activas */}
+              {summary && summary.alerts.length > 0 && (
+                <div className="space-y-2.5">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Alertas clínicas de {config.unitCode}
+                  </h2>
+                  {summary.alerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      className={`rounded-2xl border p-4 flex items-start justify-between gap-3 ${
+                        alert.status === 'active'
+                          ? 'bg-red-50 border-red-200'
+                          : 'bg-white border-slate-200 opacity-70'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-red-900">
+                          {alert.bedCode} · {alert.alertType}
+                        </div>
+                        <p className="text-sm text-slate-800 mt-1">{alert.message}</p>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          {formatRelativeTime(alert.createdAt)}
+                        </div>
+                      </div>
+                      {alert.status === 'active' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleAck('alert', alert.id)}
+                          className="min-h-[44px] px-3 rounded-xl bg-white border border-red-200 text-red-800 text-xs font-bold shrink-0"
+                        >
+                          Enterado
+                        </button>
+                      ) : (
+                        <span className="text-xs font-semibold text-emerald-700 shrink-0 pt-2">
+                          Atendida
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Mensajes de la unidad */}
+              <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Mensajería de {config.unitCode}
+                  </h2>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {summary?.unreadMessages ?? 0} sin leer
+                  </span>
+                </div>
+                {summary && summary.messages.length > 0 ? (
+                  <ul className="divide-y divide-slate-100">
+                    {summary.messages.map((m) => (
+                      <li key={m.id} className="p-4 sm:px-5 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-slate-900">
+                              {m.senderName}
+                            </span>
+                            <span className="text-[11px] text-slate-500 ml-2">
+                              {formatRelativeTime(m.createdAt)}
+                            </span>
+                            {m.priority === 'urgent' && (
+                              <span className="text-[11px] font-bold text-red-700 ml-2">
+                                Urgente
+                              </span>
+                            )}
+                          </div>
+                          {!m.isRead && (
+                            <button
+                              type="button"
+                              onClick={() => handleAck('message', m.id)}
+                              className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-[#0D9488] hover:bg-teal-50 flex items-center gap-1 shrink-0"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Leído</span>
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-sm text-slate-700 leading-relaxed">{m.body}</p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    Aún no hay mensajes registrados en esta unidad.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Enviar aviso rápido */}
+            <form
+              onSubmit={handleSendMessage}
+              className="lg:col-span-4 bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3 h-fit"
+            >
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Enviar mensaje a {config.unitCode}
+              </h3>
+              <textarea
+                rows={4}
+                maxLength={600}
+                value={draftMsg}
+                onChange={(e) => setDraftMsg(e.target.value)}
+                placeholder="Escribe una novedad de guardia o indicación breve..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftPriority('normal')}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border ${
+                    draftPriority === 'normal'
+                      ? 'bg-[#0B2D52] text-white border-[#0B2D52]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  Normal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDraftPriority('urgent')}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold border ${
+                    draftPriority === 'urgent'
+                      ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  Urgente
+                </button>
+              </div>
+              <button
+                type="submit"
+                disabled={sendingMsg || !draftMsg.trim()}
+                className="min-h-[48px] w-full rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
+              >
+                <Send className="w-4 h-4" />
+                <span>{sendingMsg ? 'Enviando...' : 'Enviar aviso'}</span>
+              </button>
+              {msgFeedback && (
+                <p className="text-xs font-medium text-slate-600">{msgFeedback}</p>
+              )}
+            </form>
+          </div>
+        )}
+
+        {/* CONFIGURACIÓN POR USUARIO */}
+        {section === 'settings' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 space-y-5">
+              {/* Unidad */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Unidad clínica y sigla del ícono
+                </h2>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {UNIT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.code}
+                      type="button"
+                      onClick={() =>
+                        saveConfig({ unitCode: preset.code, unitName: preset.name })
+                      }
+                      className={`min-h-[44px] rounded-xl text-xs font-bold border transition-colors ${
+                        config.unitCode === preset.code
+                          ? 'bg-[#0B2D52] text-white border-[#0B2D52]'
+                          : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset.code}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Sigla (máx. 4)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={config.unitCode}
+                      onChange={(e) =>
+                        saveConfig({
+                          unitCode:
+                            e.target.value
+                              .toUpperCase()
+                              .replace(/[^A-Z0-9]/g, '')
+                              .slice(0, 4) || 'UTI',
+                        })
+                      }
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 font-display font-bold text-sm uppercase"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Nombre completo del área
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={config.unitName}
+                      onChange={(e) => saveConfig({ unitName: e.target.value })}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* Usuario y contador */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Perfil del usuario y círculo rojo
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {STAFF_PRESETS.map((staff) => (
+                    <button
+                      key={staff.email}
+                      type="button"
+                      onClick={() =>
+                        saveConfig({ userEmail: staff.email, userName: staff.name })
+                      }
+                      className={`min-h-[48px] px-3 py-2 rounded-xl border text-left transition-colors ${
+                        config.userEmail === staff.email
+                          ? 'bg-[#0D9488]/10 border-[#0D9488] text-slate-900'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold truncate">{staff.name}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{staff.email}</div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Correo del usuario
+                    </label>
+                    <input
+                      type="email"
+                      value={config.userEmail}
+                      onChange={(e) =>
+                        saveConfig({ userEmail: e.target.value.trim().toLowerCase() })
+                      }
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Nombre del médico tratante
+                    </label>
+                    <input
+                      type="text"
+                      value={config.userName}
+                      onChange={(e) => saveConfig({ userName: e.target.value })}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-slate-100 pt-3 gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">
+                      Mostrar círculo rojo con número
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Activa el indicador estilo WhatsApp en el ícono y la insignia nativa
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={config.showBadge}
+                    onClick={() => saveConfig({ showBadge: !config.showBadge })}
+                    className={`min-h-[32px] w-12 rounded-full p-0.5 transition-colors shrink-0 ${
+                      config.showBadge ? 'bg-[#DC2626]' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`block w-7 h-7 rounded-full bg-white shadow transition-transform ${
+                        config.showBadge ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <aside className="lg:col-span-5 space-y-5">
+              {/* Logo de la clínica */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Logo de la clínica
+                </h2>
+                <div className="flex items-center gap-4">
+                  <img
+                    src={iconPreviewUrl}
+                    alt="Vista previa de ícono"
+                    className="w-20 h-20 rounded-2xl shadow-md shrink-0"
+                  />
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <label className="min-h-[44px] w-full px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer">
+                      <Upload className="w-4 h-4" />
+                      <span>Subir logo (auto WebP)</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        onChange={(e) => handleLogoUpload(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveConfig({ logoUrl: DEFAULT_LAUNCHER_CONFIG.logoUrl });
+                        setLogoStatus('Logo institucional restaurado.');
+                      }}
+                      className="min-h-[38px] w-full text-xs font-semibold text-slate-600 hover:text-slate-900"
+                    >
+                      Restaurar logo HCE
+                    </button>
+                  </div>
+                </div>
+                {logoStatus && <p className="text-xs text-slate-600">{logoStatus}</p>}
+              </section>
+
+              {/* Notificaciones */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#0B2D52]" />
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Alertas en este teléfono
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Recibe un aviso cuando llegue una nueva solicitud de reapertura de sesión desde
+                  una computadora de escritorio.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRequestNotifications}
+                  className="min-h-[44px] w-full rounded-xl bg-[#0B2D52] hover:bg-[#071F3A] text-white text-xs font-bold"
+                >
+                  {notifPerm === 'granted'
+                    ? 'Notificaciones activas en este equipo'
+                    : notifPerm === 'denied'
+                    ? 'Permiso bloqueado en el navegador'
+                    : 'Activar notificaciones popup'}
+                </button>
+              </section>
+
+              {/* Conexión gratuita directa a Google Apps Script /exec */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Conexión gratuita (Apps Script /exec)
+                </h2>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Al alojar esta app gratis en GitHub Pages, Netlify o Cloudflare Pages, pega aquí
+                  tu enlace <code>/exec</code> de Google Apps Script para leer pacientes y aprobar
+                  sesiones sin servidor de pago.
+                </p>
+                <input
+                  type="url"
+                  value={config.gasApiUrl}
+                  onChange={(e) => saveConfig({ gasApiUrl: e.target.value.trim() })}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 font-mono text-[11px]"
+                />
+                {config.gasApiUrl && (
+                  <button
+                    type="button"
+                    onClick={() => saveConfig({ gasApiUrl: '' })}
+                    className="min-h-[36px] text-xs font-semibold text-slate-600 hover:text-slate-900"
+                  >
+                    Usar servidor local de vista previa
+                  </button>
+                )}
+              </section>
+            </aside>
+          </div>
+        )}
+      </main>
+
+      {/* Popup emergente automático en el teléfono para aprobar sin abrir el correo */}
+      {(() => {
+        const activePopup =
+          popupChallengeId && summary
+            ? summary.pendingApprovals.find(
+                (p) => p.challengeId === popupChallengeId && !dismissedPopupIds[p.challengeId]
+              )
+            : null;
+        if (!activePopup) return null;
+        const popBusy = respondingId === activePopup.challengeId;
+        const popFeedback = approvalFeedback[activePopup.challengeId];
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Solicitud de autorización de escritorio"
+            className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl border border-slate-200">
+              <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto" />
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-[#DC2626] text-white flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    ¿Eres tú en escritorio?
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">{activePopup.deviceInfo}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {activePopup.networkLabel} · Expira en {activePopup.remainingSec} s
+                  </p>
+                </div>
+              </div>
+              {demoChallenge?.challengeId === activePopup.challengeId && (
+                <div className="rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 text-center">
+                  <div className="text-[11px] font-semibold text-[#0B2D52]">
+                    Código en pantalla de escritorio
+                  </div>
+                  <div className="font-mono text-2xl font-extrabold tracking-[0.2em] text-[#0B2D52]">
+                    {demoChallenge.code}
+                  </div>
+                </div>
+              )}
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="Código de 6 dígitos"
+                value={codeInputs[activePopup.challengeId] || ''}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setCodeInputs((prev) => ({ ...prev, [activePopup.challengeId]: digits }));
+                }}
+                className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-lg font-bold tracking-[0.25em] text-center"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={popBusy}
+                  onClick={() => handleDecision(activePopup.challengeId, 'approve')}
+                  className="min-h-[48px] rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Sí, soy yo</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={popBusy}
+                  onClick={() => handleDecision(activePopup.challengeId, 'deny')}
+                  className="min-h-[48px] rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-sm font-bold flex items-center justify-center gap-2"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>No fui yo</span>
+                </button>
+              </div>
+              {popFeedback && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+                    popFeedback.ok
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-red-50 text-red-800 border border-red-200'
+                  }`}
+                >
+                  {popFeedback.text}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  setDismissedPopupIds((prev) => ({ ...prev, [activePopup.challengeId]: true }))
+                }
+                className="min-h-[40px] w-full text-xs font-semibold text-slate-500 hover:text-slate-800"
+              >
+                Ocultar por ahora (seguir viendo en Accesos)
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Bottom Tab Bar (Mobile Only — 64px fixed) */}
+      <nav
+        aria-label="Navegación principal móvil"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200"
+      >
+        <div className="grid grid-cols-4 h-16">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setSection(item.key)}
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors ${
+                  active ? 'text-[#0B2D52]' : 'text-slate-500'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="w-[22px] h-[22px]" strokeWidth={active ? 2.4 : 1.9} />
+                  {item.count > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                      {item.count > 99 ? '99+' : item.count}
+                    </span>
+                  )}
+                </div>
+                <span className={`text-[10px] tracking-tight ${active ? 'font-bold' : 'font-medium'}`}>
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}
