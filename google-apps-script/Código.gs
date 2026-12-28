@@ -2624,6 +2624,19 @@ function admitPatient(form) {
       deathCause: '',
     };
 
+    // Cerrar cualquier registro activo previo en la misma cama para evitar pacientes duplicados en Patients
+    existingPatients.forEach(function (ep) {
+      const epStatus = String(ep.status || '').trim().toLowerCase();
+      if (epStatus !== 'active' && epStatus !== 'activo') return;
+      if (canonicalBedKeyMobile_(ep.bedId, '') === canonicalBedKeyMobile_(bedCode, '') && ep.id) {
+        updateRowByKey_(TABS.PATIENTS, 'id', String(ep.id), {
+          status: 'discharged',
+          dischargedAt: now,
+          dischargeDestination: 'Reemplazado por nuevo ingreso',
+        });
+      }
+    });
+
     appendObjectByHeaders_(TABS.PATIENTS, patObj, PATIENTS_HEADERS_);
 
     updateRowByKey_(TABS.BEDS, 'code', bedCode, {
@@ -2683,6 +2696,23 @@ function dischargePatient(bedCode, patientId, outcome, destination, referralEnti
       dischargeOutcome: dischargeOutcome,
       deathCause: cleanDeathCause,
     });
+    // Limpiar también cualquier fila activa residual duplicada en la misma cama
+    try {
+      const targetBedKey = canonicalBedKeyMobile_(bedCode, '');
+      const patRowsCleanup = readTabObjects_(TABS.PATIENTS);
+      patRowsCleanup.forEach(function (rp) {
+        const rpSt = String(rp.status || '').trim().toLowerCase();
+        if ((rpSt === 'active' || rpSt === 'activo') && rp.id && String(rp.id) !== String(patientId)) {
+          if (targetBedKey && canonicalBedKeyMobile_(rp.bedId, '') === targetBedKey) {
+            updateRowByKey_(TABS.PATIENTS, 'id', String(rp.id), {
+              status: isTransfer ? 'transferred' : 'discharged',
+              dischargeDestination: cleanDest,
+              dischargedAt: now,
+            });
+          }
+        }
+      });
+    } catch (e) {}
     updateRowByKey_(TABS.BEDS, 'code', bedCode, {
       status: 'cleaning',
       patientId: '',
@@ -8445,6 +8475,24 @@ function syncMobilePortalCache_(calShiftsData) {
   }
 }
 
+function canonicalBedKeyMobile_(rawCode, fallbackUnit) {
+  const raw = String(rawCode || '').trim().toUpperCase();
+  if (!raw) return '';
+  const unit = String(fallbackUnit || 'UTI').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'UTI';
+  const m = raw.match(/^(?:([A-Z]{2,6})[-\s_]*)?0*(\d+)$/);
+  if (m) {
+    const pfx = m[1] || '';
+    const num = String(parseInt(m[2], 10));
+    if (!pfx || pfx === 'CAMA' || pfx === 'BED' || pfx === 'CUB' || pfx === 'CUBICULO') {
+      return unit + '#' + num;
+    }
+    return pfx + '#' + num;
+  }
+  const c = raw.match(/(?:CAMA|BED|CUBICULO|CUBÍCULO)[-\s_]*0*(\d+)/);
+  if (c) return unit + '#' + String(parseInt(c[1], 10));
+  return raw.replace(/[^A-Z0-9]/g, '');
+}
+
 function getLauncherSummaryPublic_(params) {
   const mode = String((params && params.mode) || 'total').toLowerCase() === 'doctor' ? 'doctor' : 'total';
   const rawIdentifier = String((params && params.email) || '').trim().toLowerCase();
@@ -8496,7 +8544,7 @@ function getLauncherSummaryPublic_(params) {
     };
   }
 
-  // Fuente canónica de pacientes activos: Icu_Beds (igual que Index.html) para evitar duplicados de camas históricas
+  // Fuente canónica de pacientes activos: Icu_Beds (igual que Index.html) con deduplicación estricta por cama e ID
   let allBeds = [];
   let rawPatients = [];
   let allMessages = [];
@@ -8513,7 +8561,8 @@ function getLauncherSummaryPublic_(params) {
     const st = String(p.status || '').trim().toLowerCase();
     const isAct = st === 'active' || st === 'activo' || (!st && !p.dischargedAt);
     if (isAct && p.bedId) {
-      const bKey = String(p.bedId).trim().toUpperCase();
+      const bKey = canonicalBedKeyMobile_(p.bedId, adminUnitCode);
+      if (!bKey) return;
       const prev = newestActiveByBed[bKey];
       if (!prev || Date.parse(String(p.admittedAt || 0)) >= Date.parse(String(prev.admittedAt || 0))) {
         newestActiveByBed[bKey] = p;
@@ -8522,19 +8571,23 @@ function getLauncherSummaryPublic_(params) {
   });
 
   const allPatients = [];
+  const seenBedKeys = {};
+  const seenPatIds = {};
   const occupiedBeds = allBeds.filter(function (b) {
     return String(b.status || '').trim().toLowerCase() === 'occupied';
   });
   if (occupiedBeds.length > 0 || allBeds.length > 0) {
-    const seenBeds = {};
     occupiedBeds.forEach(function (b) {
       const bCode = String(b.code || b.bedNumber || '').trim();
-      const bKey = bCode.toUpperCase();
-      if (!bCode || seenBeds[bKey]) return;
-      seenBeds[bKey] = true;
+      const bKey = canonicalBedKeyMobile_(bCode || b.bedNumber, adminUnitCode);
+      if (!bCode || !bKey || seenBedKeys[bKey]) return;
       const linkedPat = (b.patientId && patById[String(b.patientId)]) || newestActiveByBed[bKey] || null;
+      const patIdVal = String((linkedPat && linkedPat.id) || b.patientId || ('bed_' + bKey));
+      if (seenPatIds[patIdVal]) return;
+      seenBedKeys[bKey] = true;
+      seenPatIds[patIdVal] = true;
       allPatients.push({
-        id: String((linkedPat && linkedPat.id) || b.patientId || ('bed_' + bKey)),
+        id: patIdVal,
         bedId: bCode,
         fullName: String((linkedPat && linkedPat.fullName) || b.patientName || 'Paciente'),
         severity: String(b.severity || (linkedPat && linkedPat.severity) || 'Estable'),
@@ -8545,7 +8598,13 @@ function getLauncherSummaryPublic_(params) {
     });
   } else {
     Object.keys(newestActiveByBed).forEach(function (k) {
-      allPatients.push(newestActiveByBed[k]);
+      const p = newestActiveByBed[k];
+      if (!p) return;
+      const patIdVal = String(p.id || ('bed_' + k));
+      if (seenBedKeys[k] || seenPatIds[patIdVal]) return;
+      seenBedKeys[k] = true;
+      seenPatIds[patIdVal] = true;
+      allPatients.push(p);
     });
   }
 

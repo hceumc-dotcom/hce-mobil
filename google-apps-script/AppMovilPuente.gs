@@ -48,13 +48,25 @@ function jsonOut_(payload) {
 }
 
 function getBridgeSpreadsheet_() {
+  const props = PropertiesService.getScriptProperties();
   const configuredId = String(BRIDGE_CONFIG.SPREADSHEET_ID || '').trim() ||
-    String(PropertiesService.getScriptProperties().getProperty('HCE_SPREADSHEET_ID') || '').trim();
+    String(props.getProperty('HCE_SPREADSHEET_ID') || '').trim() ||
+    String(props.getProperty('HCE_OWNER_SPREADSHEET_ID') || '').trim() ||
+    String(props.getProperty('HCE_UTI_SPREADSHEET_ID') || '').trim();
   if (configuredId) {
     return SpreadsheetApp.openById(configuredId);
   }
   const active = SpreadsheetApp.getActiveSpreadsheet();
   if (active) return active;
+  try {
+    const files = DriveApp.getFilesByName('HCE_UTI_Base_Datos');
+    if (files.hasNext()) {
+      const f = files.next();
+      if (!f.isTrashed()) {
+        return SpreadsheetApp.openById(f.getId());
+      }
+    }
+  } catch (e) {}
   throw new Error('Configura SPREADSHEET_ID o crea este script desde Extensiones -> Apps Script dentro de HCE_UTI_Base_Datos.');
 }
 
@@ -485,14 +497,32 @@ function buildLauncherSummaryBridge_(params) {
   const adminUnitCode = String(portalMeta.unitCode || 'UTI').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'UTI';
   const unit = String((params && params.unit) || adminUnitCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || adminUnitCode;
 
-  // Fuente canónica igual que el portal: Icu_Beds (status === 'occupied') para eliminar duplicados históricos
+  // Fuente canónica igual que el portal: Icu_Beds (status === 'occupied') con deduplicación estricta por cama e ID
+  const canonicalBedKeyBridge_ = function (rawCode, rawNum) {
+    const raw = String(rawCode || rawNum || '').trim().toUpperCase();
+    if (!raw) return '';
+    const m = raw.match(/^(?:([A-Z]{2,6})[-\s_]*)?0*(\d+)$/);
+    if (m) {
+      const pfx = m[1] || '';
+      const num = String(parseInt(m[2], 10));
+      if (!pfx || pfx === 'CAMA' || pfx === 'BED' || pfx === 'CUB' || pfx === 'CUBICULO') {
+        return adminUnitCode + '#' + num;
+      }
+      return pfx + '#' + num;
+    }
+    const c = raw.match(/(?:CAMA|BED|CUBICULO|CUBÍCULO)[-\s_]*0*(\d+)/);
+    if (c) return adminUnitCode + '#' + String(parseInt(c[1], 10));
+    return raw.replace(/[^A-Z0-9]/g, '');
+  };
+
   const allBeds = readSheetObjects_(ss, BRIDGE_TABS.BEDS);
   const patById = {};
   const newestActiveByBed = {};
   rawPatients.forEach(function (p) {
     if (p && p.id) patById[String(p.id)] = p;
     if (isPatientActiveBridge_(p) && p.bedId) {
-      const bKey = String(p.bedId).trim().toUpperCase();
+      const bKey = canonicalBedKeyBridge_(p.bedId, '');
+      if (!bKey) return;
       const prev = newestActiveByBed[bKey];
       if (!prev || Date.parse(String(p.admittedAt || 0)) >= Date.parse(String(prev.admittedAt || 0))) {
         newestActiveByBed[bKey] = p;
@@ -501,19 +531,23 @@ function buildLauncherSummaryBridge_(params) {
   });
 
   const allPatients = [];
+  const seenBedKeys = {};
+  const seenPatIds = {};
   const occupiedBeds = allBeds.filter(function (b) {
     return String(b.status || '').trim().toLowerCase() === 'occupied';
   });
   if (occupiedBeds.length > 0 || allBeds.length > 0) {
-    const seenBeds = {};
     occupiedBeds.forEach(function (b) {
       const bCode = String(b.code || b.bedNumber || '').trim();
-      const bKey = bCode.toUpperCase();
-      if (!bCode || seenBeds[bKey]) return;
-      seenBeds[bKey] = true;
+      const bKey = canonicalBedKeyBridge_(bCode, b.bedNumber);
+      if (!bCode || !bKey || seenBedKeys[bKey]) return;
       const linked = (b.patientId && patById[String(b.patientId)]) || newestActiveByBed[bKey] || null;
+      const patIdVal = String((linked && linked.id) || b.patientId || ('bed_' + bKey));
+      if (seenPatIds[patIdVal]) return;
+      seenBedKeys[bKey] = true;
+      seenPatIds[patIdVal] = true;
       allPatients.push({
-        id: String((linked && linked.id) || b.patientId || ('bed_' + bKey)),
+        id: patIdVal,
         bedId: bCode,
         fullName: String((linked && linked.fullName) || b.patientName || 'Paciente'),
         severity: String(b.severity || (linked && linked.severity) || 'Estable'),
@@ -524,7 +558,13 @@ function buildLauncherSummaryBridge_(params) {
     });
   } else {
     Object.keys(newestActiveByBed).forEach(function (k) {
-      allPatients.push(newestActiveByBed[k]);
+      const p = newestActiveByBed[k];
+      if (!p) return;
+      const patIdVal = String(p.id || ('bed_' + k));
+      if (seenBedKeys[k] || seenPatIds[patIdVal]) return;
+      seenBedKeys[k] = true;
+      seenPatIds[patIdVal] = true;
+      allPatients.push(p);
     });
   }
 

@@ -73,6 +73,73 @@ function makeDmChannelId(member: DutyStaffMember): string {
   return `dm_${base.slice(0, 60)}`;
 }
 
+function canonicalBedKeyClient(rawBedCode: string, unitCode: string): string {
+  const clean = String(rawBedCode || '').trim().toUpperCase();
+  if (!clean) return '';
+  const unit = String(unitCode || 'UTI').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'UTI';
+  const m = clean.match(/^(?:([A-Z]{2,6})[-\s_]*)?0*(\d+)$/);
+  if (m) {
+    const rawPrefix = m[1] || '';
+    const num = String(parseInt(m[2], 10));
+    if (!rawPrefix || rawPrefix === 'CAMA' || rawPrefix === 'BED' || rawPrefix === 'CUB' || rawPrefix === 'CUBICULO') {
+      return `${unit}#${num}`;
+    }
+    return `${rawPrefix}#${num}`;
+  }
+  const c = clean.match(/(?:CAMA|BED|CUBICULO|CUBÍCULO)[-\s_]*0*(\d+)/);
+  if (c) {
+    return `${unit}#${String(parseInt(c[1], 10))}`;
+  }
+  return clean.replace(/[^A-Z0-9]/g, '');
+}
+
+function deduplicateLauncherSummary(
+  data: LauncherSummaryResponse,
+  fallbackUnitCode: string
+): LauncherSummaryResponse {
+  const rawList = Array.isArray(data.patientsPreview) ? data.patientsPreview : [];
+  if (rawList.length <= 1) return data;
+
+  const unit = String(data.unit || fallbackUnitCode || 'UTI').toUpperCase();
+  const seenBeds = new Set<string>();
+  const seenIds = new Set<string>();
+  const deduped = [];
+
+  for (const p of rawList) {
+    if (!p) continue;
+    const idKey = String(p.id || '').trim();
+    const bedKey = canonicalBedKeyClient(p.bedCode, unit);
+    if (bedKey && seenBeds.has(bedKey)) continue;
+    if (idKey && seenIds.has(idKey)) continue;
+    if (bedKey) seenBeds.add(bedKey);
+    if (idKey) seenIds.add(idKey);
+    deduped.push(p);
+  }
+
+  if (deduped.length === rawList.length) {
+    return data;
+  }
+
+  const removedCount = rawList.length - deduped.length;
+  const isDoctorMode = data.mode === 'doctor';
+  const nextTotal = isDoctorMode
+    ? Math.max(deduped.length, (data.totalPatients || 0) - removedCount)
+    : deduped.length;
+  const nextDoctor = isDoctorMode
+    ? deduped.length
+    : Math.min(data.doctorPatients || 0, deduped.length);
+
+  return {
+    ...data,
+    patientsPreview: deduped,
+    totalPatients: nextTotal,
+    doctorPatients: nextDoctor,
+    activeBadgeCount: isDoctorMode ? nextDoctor : nextTotal,
+    criticalCount: deduped.filter((p) => String(p.severity || '').toLowerCase().includes('cr')).length,
+    ventilatedCount: deduped.filter((p) => Boolean(p.ventilated)).length,
+  };
+}
+
 function parseInvitationLinkOrParams(rawUrl: string): Partial<LauncherConfig> | null {
   try {
     const trimmed = String(rawUrl || '').trim();
@@ -349,10 +416,11 @@ export function MobileLauncherApp({
           ? `${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`
           : `/api/launcher/summary?${qs.toString()}`;
         const res = await fetch(endpoint);
-        const data = await parseSafeJsonResponse<LauncherSummaryResponse>(res, useGas);
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'No se pudo consultar el resumen de la unidad.');
+        const rawData = await parseSafeJsonResponse<LauncherSummaryResponse>(res, useGas);
+        if (!res.ok || !rawData.ok) {
+          throw new Error(rawData.error || 'No se pudo consultar el resumen de la unidad.');
         }
+        const data = deduplicateLauncherSummary(rawData, config.unitCode);
         setSummary(data);
         setErrorMsg('');
 
