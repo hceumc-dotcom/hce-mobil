@@ -1,5 +1,6 @@
 export interface LauncherIconOptions {
   logoUrl: string;
+  fallbackLogoUrl?: string;
   unitCode: string;
   badgeCount: number;
   hasDot?: boolean;
@@ -28,14 +29,40 @@ function drawRoundRect(
   ctx.closePath();
 }
 
+function isSameOriginOrData(src: string): boolean {
+  const s = String(src || '').trim();
+  if (!s) return false;
+  if (s.startsWith('data:') || s.startsWith('/')) return true;
+  if (typeof window !== 'undefined' && s.startsWith(window.location.origin)) return true;
+  return false;
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
+    const clean = String(src || '').trim();
+    if (!clean) {
+      reject(new Error('URL de logo vacía.'));
+      return;
+    }
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!isSameOriginOrData(clean)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('No se pudo cargar el logo.'));
-    img.src = src;
+    img.src = clean;
   });
+}
+
+async function loadImageWithFallback(primary: string, fallback?: string): Promise<HTMLImageElement> {
+  try {
+    return await loadImage(primary);
+  } catch {
+    if (fallback && fallback !== primary) {
+      return await loadImage(fallback);
+    }
+    throw new Error('No se pudo cargar ningún logo.');
+  }
 }
 
 export async function renderLauncherIconDataUrl(opts: LauncherIconOptions): Promise<string> {
@@ -76,7 +103,7 @@ export async function renderLauncherIconDataUrl(opts: LauncherIconOptions): Prom
   // Dibujar logo de la clínica dentro de la tarjeta blanca
   const pad = Math.round(cardSize * 0.075);
   try {
-    const img = await loadImage(opts.logoUrl);
+    const img = await loadImageWithFallback(opts.logoUrl, opts.fallbackLogoUrl);
     const maxW = cardSize - pad * 2;
     const maxH = cardSize - pad * 2;
     const ratio = Math.min(maxW / img.width, maxH / img.height);

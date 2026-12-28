@@ -251,11 +251,13 @@ function saveChunkedConfigJson_(baseKey, obj) {
   }
   if (chunks.length === 0) chunks.push('null');
 
+  const updates = {};
   for (let idx = 0; idx < chunks.length; idx++) {
     const key = idx === 0 ? baseKey : (baseKey + '__' + (idx + 1));
-    upsertConfigKey_(key, chunks[idx]);
+    updates[key] = chunks[idx];
   }
 
+  const deleteKeys = [];
   try {
     const map = readConfigMap_();
     const prefix = baseKey + '__';
@@ -263,11 +265,13 @@ function saveChunkedConfigJson_(baseKey, obj) {
       if (k.indexOf(prefix) === 0) {
         const partNum = Number(k.slice(prefix.length));
         if (!isNaN(partNum) && partNum > chunks.length && map[k]) {
-          deleteConfigKey_(k);
+          deleteKeys.push(k);
         }
       }
     });
   } catch (e) {}
+
+  upsertConfigKeys_(updates, deleteKeys);
 
   try {
     if (jsonStr.length < 95000) {
@@ -2494,12 +2498,14 @@ function getLiveSnapshotInternal_(user) {
 }
 
 function invalidateCache_() {
+  resetConfigMemoryCache_();
   try {
     CacheService.getScriptCache().removeAll([
       'hce_uti_snapshot_v1', 'hce_uti_admin_v1',
       'hce_uti_snapshot_v3', 'hce_uti_admin_v3',
       'hce_uti_snapshot_v4', 'hce_uti_admin_v4',
       'hce_pg_cfg_v1', 'hce_acc_cfg_v1',
+      ENCRYPTED_CONFIG_CACHE_KEY_,
     ]);
   } catch (e) {}
 }
@@ -4644,26 +4650,26 @@ function getDefaultConfigMap_() {
 function saveEncryptedEnvelopeToProps_(envJson) {
   const props = PropertiesService.getScriptProperties();
   const prevCount = Number(props.getProperty(ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_) || 0);
-  if (envJson.length > 180000) {
-    for (let i = 0; i < prevCount; i++) {
-      props.deleteProperty(ENCRYPTED_CONFIG_CHUNK_PREFIX_ + i);
-    }
-    props.setProperty(ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_, '0');
-    return false;
+  if (envJson.length > 340000) {
+    return { ok: false, skippedTooLarge: true, error: 'Tamaño supera 340 KB para ScriptProperties.' };
   }
   const chunkSize = 7200;
-  const chunks = [];
+  const batch = {};
+  let chunkCount = 0;
   for (let p = 0; p < envJson.length; p += chunkSize) {
-    chunks.push(envJson.slice(p, p + chunkSize));
+    batch[ENCRYPTED_CONFIG_CHUNK_PREFIX_ + chunkCount] = envJson.slice(p, p + chunkSize);
+    chunkCount++;
   }
-  for (let j = 0; j < chunks.length; j++) {
-    props.setProperty(ENCRYPTED_CONFIG_CHUNK_PREFIX_ + j, chunks[j]);
+  batch[ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_] = String(chunkCount);
+  try {
+    props.setProperties(batch, false);
+    for (let k = chunkCount; k < prevCount; k++) {
+      try { props.deleteProperty(ENCRYPTED_CONFIG_CHUNK_PREFIX_ + k); } catch (delErr) {}
+    }
+    return { ok: true, chunks: chunkCount };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message ? e.message : e) };
   }
-  for (let k = chunks.length; k < prevCount; k++) {
-    props.deleteProperty(ENCRYPTED_CONFIG_CHUNK_PREFIX_ + k);
-  }
-  props.setProperty(ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_, String(chunks.length));
-  return true;
 }
 
 function loadEncryptedEnvelopeFromProps_() {
@@ -4679,6 +4685,26 @@ function loadEncryptedEnvelopeFromProps_() {
   return joined ? JSON.parse(joined) : null;
 }
 
+function shareEncryptedFileWithAdmins_(driveFile) {
+  if (!driveFile) return;
+  try {
+    const admins = [getMatrixOriginEmail_()];
+    try {
+      const staff = readTabObjects_(TABS.STAFF) || [];
+      staff.forEach(function (u) {
+        if (String(u.role || '').trim().toLowerCase() === 'admin' && toBool_(u.active)) {
+          const em = extractCleanEmail_(u.email);
+          if (em && admins.indexOf(em) === -1) admins.push(em);
+        }
+      });
+    } catch (e) {}
+    admins.forEach(function (em) {
+      if (!em || em.indexOf('@') === -1) return;
+      try { driveFile.addEditor(em); } catch (e) {}
+    });
+  } catch (e) {}
+}
+
 function saveEncryptedEnvelopeToDrive_(envJson) {
   try {
     const props = PropertiesService.getScriptProperties();
@@ -4688,16 +4714,22 @@ function saveEncryptedEnvelopeToDrive_(envJson) {
         const f = DriveApp.getFileById(existingId);
         if (f && !f.isTrashed()) {
           f.setContent(envJson);
-          return { fileId: existingId, fileUrl: f.getUrl() };
+          shareEncryptedFileWithAdmins_(f);
+          return { ok: true, fileId: existingId, fileUrl: f.getUrl() };
         }
-      } catch (e) {}
+      } catch (e) {
+        traceLog_('saveEncryptedEnvelopeToDrive_.existingUpdateWarn', { id: existingId, message: String(e && e.message ? e.message : e) });
+      }
     }
     const created = DriveApp.createFile(ENCRYPTED_CONFIG_FILE_NAME_, envJson, 'application/json');
     const createdId = created.getId();
     props.setProperty(ENCRYPTED_CONFIG_FILE_ID_PROP_, createdId);
-    return { fileId: createdId, fileUrl: created.getUrl() };
+    shareEncryptedFileWithAdmins_(created);
+    return { ok: true, fileId: createdId, fileUrl: created.getUrl() };
   } catch (e) {
-    return { fileId: '', fileUrl: '' };
+    const msg = String(e && e.message ? e.message : e);
+    traceLog_('saveEncryptedEnvelopeToDrive_.error', { message: msg });
+    return { ok: false, fileId: '', fileUrl: '', error: msg };
   }
 }
 
@@ -4715,18 +4747,60 @@ function loadEncryptedEnvelopeFromDrive_() {
   }
 }
 
+function hasAnyStoredEncryptedConfigMarker_() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const count = Number(props.getProperty(ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_) || 0);
+    const fileId = String(props.getProperty(ENCRYPTED_CONFIG_FILE_ID_PROP_) || '').trim();
+    return count > 0 || Boolean(fileId);
+  } catch (e) {
+    return false;
+  }
+}
+
 function readEncryptedConfigEnvelope_() {
   const sc = CacheService.getScriptCache();
   try {
     const cached = sc.get(ENCRYPTED_CONFIG_CACHE_KEY_);
-    if (cached) return JSON.parse(cached);
-  } catch (e) {}
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      decryptConfigEnvelopeToMap_(parsed);
+      return parsed;
+    }
+  } catch (e) {
+    try { sc.remove(ENCRYPTED_CONFIG_CACHE_KEY_); } catch (re) {}
+  }
 
   let env = null;
-  try { env = loadEncryptedEnvelopeFromProps_(); } catch (e) { env = null; }
-  if (!env) {
-    try { env = loadEncryptedEnvelopeFromDrive_(); } catch (e) { env = null; }
+  try {
+    const propEnv = loadEncryptedEnvelopeFromProps_();
+    if (propEnv) {
+      decryptConfigEnvelopeToMap_(propEnv);
+      env = propEnv;
+    }
+  } catch (e) {
+    traceLog_('readEncryptedConfigEnvelope_.propsDecryptErr', { message: String(e && e.message ? e.message : e) });
+    env = null;
   }
+
+  if (!env) {
+    try {
+      const driveEnv = loadEncryptedEnvelopeFromDrive_();
+      if (driveEnv) {
+        decryptConfigEnvelopeToMap_(driveEnv);
+        env = driveEnv;
+        // Auto-reparar copia en ScriptProperties si Drive es válida
+        try {
+          const driveJson = JSON.stringify(driveEnv);
+          if (driveJson.length <= 340000) saveEncryptedEnvelopeToProps_(driveJson);
+        } catch (he) {}
+      }
+    } catch (e) {
+      traceLog_('readEncryptedConfigEnvelope_.driveDecryptErr', { message: String(e && e.message ? e.message : e) });
+      env = null;
+    }
+  }
+
   if (env) {
     try {
       const jsonStr = JSON.stringify(env);
@@ -4737,28 +4811,61 @@ function readEncryptedConfigEnvelope_() {
 }
 
 function writeEncryptedConfigMap_(cfgMap) {
-  const env = encryptConfigMapToEnvelope_(cfgMap);
-  const envJson = JSON.stringify(env);
-  saveEncryptedEnvelopeToProps_(envJson);
-  saveEncryptedEnvelopeToDrive_(envJson);
-  resetConfigMemoryCache_();
-  _cachedConfigMap_ = Object.assign({}, cfgMap);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
   try {
-    const sc = CacheService.getScriptCache();
-    if (envJson.length < 95000) {
-      sc.put(ENCRYPTED_CONFIG_CACHE_KEY_, envJson, 300);
-    } else {
-      sc.remove(ENCRYPTED_CONFIG_CACHE_KEY_);
+    const env = encryptConfigMapToEnvelope_(cfgMap);
+    // Verificar integridad de descifrado antes de persistir
+    decryptConfigEnvelopeToMap_(env);
+    const envJson = JSON.stringify(env);
+    const propRes = saveEncryptedEnvelopeToProps_(envJson);
+    const driveRes = saveEncryptedEnvelopeToDrive_(envJson);
+
+    if ((!propRes || !propRes.ok) && (!driveRes || !driveRes.ok)) {
+      throw new Error(
+        'No se pudo registrar la configuración encriptada (' +
+        [propRes && propRes.error, driveRes && driveRes.error].filter(Boolean).join(' | ') +
+        ').'
+      );
     }
-    const encFileId = String(PropertiesService.getScriptProperties().getProperty(ENCRYPTED_CONFIG_FILE_ID_PROP_) || '').trim();
-    if (encFileId) {
-      sc.remove('hce_enc_meta_url_v1_' + encFileId);
+
+    if (propRes && propRes.skippedTooLarge && (!driveRes || !driveRes.ok)) {
+      throw new Error('La configuración excede 340 KB y falló el respaldo en Drive: ' + ((driveRes && driveRes.error) || 'sin permiso'));
     }
-  } catch (e) {}
-  return env;
+
+    // Si Props quedó con chunks viejos obsoletos porque superó 340KB pero Drive sí guardó bien, limpiar Props para no leer datos desactualizados
+    if (propRes && propRes.skippedTooLarge && driveRes && driveRes.ok) {
+      try {
+        const props = PropertiesService.getScriptProperties();
+        const prevCount = Number(props.getProperty(ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_) || 0);
+        for (let i = 0; i < prevCount; i++) {
+          props.deleteProperty(ENCRYPTED_CONFIG_CHUNK_PREFIX_ + i);
+        }
+        props.setProperty(ENCRYPTED_CONFIG_CHUNK_COUNT_PROP_, '0');
+      } catch (e) {}
+    }
+
+    resetConfigMemoryCache_();
+    _cachedConfigMap_ = Object.assign({}, cfgMap);
+    try {
+      const sc = CacheService.getScriptCache();
+      if (envJson.length < 95000) {
+        sc.put(ENCRYPTED_CONFIG_CACHE_KEY_, envJson, 300);
+      } else {
+        sc.remove(ENCRYPTED_CONFIG_CACHE_KEY_);
+      }
+      const encFileId = String(PropertiesService.getScriptProperties().getProperty(ENCRYPTED_CONFIG_FILE_ID_PROP_) || '').trim();
+      if (encFileId) {
+        sc.remove('hce_enc_meta_url_v1_' + encFileId);
+      }
+    } catch (e) {}
+    return env;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
-function readConfigMap_() {
+function readConfigMap_(throwOnDecryptFailure) {
   if (_cachedConfigMap_ !== null) {
     return _cachedConfigMap_;
   }
@@ -4768,15 +4875,21 @@ function readConfigMap_() {
       _cachedConfigMap_ = decryptConfigEnvelopeToMap_(env);
       return _cachedConfigMap_;
     }
+    if (throwOnDecryptFailure && hasAnyStoredEncryptedConfigMarker_()) {
+      throw new Error('Existe configuración encriptada previa pero no pudo leerse o descifrarse (verifica permisos Drive o ScriptProperties).');
+    }
   } catch (e) {
     traceLog_('readConfigMap_.decryptError', { message: String(e && e.message || e) });
+    if (throwOnDecryptFailure) {
+      throw e;
+    }
   }
   _cachedConfigMap_ = getDefaultConfigMap_();
   return _cachedConfigMap_;
 }
 
 function readConfigEntries_() {
-  const map = readConfigMap_();
+  const map = readConfigMap_(false);
   return Object.keys(map).map(function (k) {
     return { key: k, value: map[k] };
   });
@@ -4810,32 +4923,59 @@ function getEncryptedConfigMetaSafe_() {
   };
 }
 
+function upsertConfigKeys_(updatesObj, deleteKeysArr) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    resetConfigMemoryCache_();
+    const map = Object.assign({}, readConfigMap_(true));
+    const updKeys = updatesObj && typeof updatesObj === 'object' ? Object.keys(updatesObj) : [];
+    const delKeys = Array.isArray(deleteKeysArr) ? deleteKeysArr : [];
+    if (!updKeys.length && !delKeys.length) return null;
+
+    updKeys.forEach(function (k) {
+      const cleanKey = String(k || '').trim();
+      if (!cleanKey) return;
+      const v = updatesObj[k];
+      map[cleanKey] = v == null ? '' : String(v);
+    });
+    delKeys.forEach(function (k) {
+      const cleanKey = String(k || '').trim();
+      if (cleanKey && Object.prototype.hasOwnProperty.call(map, cleanKey)) {
+        delete map[cleanKey];
+      }
+    });
+
+    const env = writeEncryptedConfigMap_(map);
+    const touchedPostgresOnly = updKeys.length === 1 && updKeys[0] === 'POSTGRES_BACKUP_STATUS_JSON' && delKeys.length === 0;
+    if (!touchedPostgresOnly) {
+      try {
+        notifyPostgresSheetChange_('upsert', 'hce_config_encrypted', {
+          key: 'HCE_CONFIG_ENCRYPTED',
+          updatedKey: updKeys.join(','),
+          keyCount: env.keyCount,
+          alg: env.alg,
+        });
+      } catch (e) {}
+    }
+    return env;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function upsertConfigKey_(key, value) {
   const cleanKey = String(key || '').trim();
   if (!cleanKey) return;
-  const map = readConfigMap_();
-  map[cleanKey] = value == null ? '' : String(value);
-  const env = writeEncryptedConfigMap_(map);
-  if (cleanKey !== 'POSTGRES_BACKUP_STATUS_JSON') {
-    try {
-      notifyPostgresSheetChange_('upsert', 'hce_config_encrypted', {
-        key: 'HCE_CONFIG_ENCRYPTED',
-        updatedKey: cleanKey,
-        keyCount: env.keyCount,
-        alg: env.alg,
-      });
-    } catch (e) {}
-  }
+  const obj = {};
+  obj[cleanKey] = value;
+  return upsertConfigKeys_(obj, []);
 }
 
 function deleteConfigKey_(key) {
   const cleanKey = String(key || '').trim();
   if (!cleanKey) return;
-  const map = readConfigMap_();
-  if (Object.prototype.hasOwnProperty.call(map, cleanKey)) {
-    delete map[cleanKey];
-    writeEncryptedConfigMap_(map);
-  }
+  return upsertConfigKeys_({}, [cleanKey]);
 }
 
 function migrateLegacyConfigSheetToEncryptedJson_(ssLocked) {
@@ -6349,14 +6489,16 @@ function updateGroupConfig(adminGroupOrList, doctorGroup, nurseGroup) {
         return g;
       });
     }
-    upsertConfigKey_('ACCESS_GROUPS_JSON', JSON.stringify(normalizedList));
     const findLegacy = function (k) {
       const f = normalizedList.find(function (g) { return g.key === k || g.baseRole === k; });
       return f ? f.entries : '';
     };
-    upsertConfigKey_('GROUP_ADMIN', findLegacy('admin'));
-    upsertConfigKey_('GROUP_DOCTOR', findLegacy('doctor'));
-    upsertConfigKey_('GROUP_NURSE', findLegacy('nurse'));
+    upsertConfigKeys_({
+      ACCESS_GROUPS_JSON: JSON.stringify(normalizedList),
+      GROUP_ADMIN: findLegacy('admin'),
+      GROUP_DOCTOR: findLegacy('doctor'),
+      GROUP_NURSE: findLegacy('nurse'),
+    });
 
     // Sincronizar cualquier fila previa en Staff_Users que estuviera "pending" o cuyo rubro ahora coincida
     try {
@@ -6437,15 +6579,17 @@ function updateCalendarConfig(calCfgOrList) {
         };
       });
     }
-    upsertConfigKey_('CALENDAR_ROLES_JSON', JSON.stringify(normalizedRoles));
     const legacyVal = function (k) {
       const m = normalizedRoles.find(function (r) { return r.key === k; });
       return m ? m.calendarId : '';
     };
-    upsertConfigKey_('CAL_RESIDENTES', legacyVal('residentes'));
-    upsertConfigKey_('CAL_INTENSIVISTAS', legacyVal('intensivistas'));
-    upsertConfigKey_('CAL_ENFERMERIA', legacyVal('enfermeria'));
-    upsertConfigKey_('CAL_OTRAS', legacyVal('otras'));
+    upsertConfigKeys_({
+      CALENDAR_ROLES_JSON: JSON.stringify(normalizedRoles),
+      CAL_RESIDENTES: legacyVal('residentes'),
+      CAL_INTENSIVISTAS: legacyVal('intensivistas'),
+      CAL_ENFERMERIA: legacyVal('enfermeria'),
+      CAL_OTRAS: legacyVal('otras'),
+    });
     const calSyncRes = syncGuardiasCalendarPermissions_(normalizedRoles);
     logAudit_(
       admin.email,
@@ -6473,14 +6617,15 @@ function updateBrandingConfig(brandingPayload) {
       colors: Object.assign({}, current.colors || {}, (brandingPayload && brandingPayload.colors) || {}),
     });
     const clean = normalizeBranding_(mergedRaw);
-    upsertConfigKey_('SITE_BRANDING_JSON', JSON.stringify(clean));
+    const brandUpdates = { SITE_BRANDING_JSON: JSON.stringify(clean) };
     if (clean.useGlobalBranding) {
       const globalClean = normalizeGlobalCenterBranding_(clean);
-      upsertConfigKey_('GLOBAL_CENTER_BRANDING_JSON', JSON.stringify(globalClean));
+      brandUpdates.GLOBAL_CENTER_BRANDING_JSON = JSON.stringify(globalClean);
       try {
         PropertiesService.getScriptProperties().setProperty('HCE_GLOBAL_CENTER_BRANDING_JSON', JSON.stringify(globalClean));
       } catch (e) {}
     }
+    upsertConfigKeys_(brandUpdates);
     logAudit_(admin.email, 'BRANDING_CONFIG', clean.centerName + ' · ' + clean.areaName, clean.useGlobalBranding ? 'Definición global compartida y unidad actualizadas' : 'Identidad local de unidad actualizada');
     invalidateCache_();
     try { syncMobilePortalCache_(null); } catch (e) {}
@@ -6778,16 +6923,20 @@ function uploadBrandingMedia(kind, slotIndex, fileName, mimeType, base64Data, cu
       driveFolderName: folder.getName(),
       driveFolderUrl: folder.getUrl(),
     }));
-    upsertConfigKey_('SITE_BRANDING_JSON', JSON.stringify(updated));
+    const mediaUpdates = { SITE_BRANDING_JSON: JSON.stringify(updated) };
     if (kind === 'logo' && updated.useGlobalBranding) {
       const globalClean = normalizeGlobalCenterBranding_(updated);
-      upsertConfigKey_('GLOBAL_CENTER_BRANDING_JSON', JSON.stringify(globalClean));
+      mediaUpdates.GLOBAL_CENTER_BRANDING_JSON = JSON.stringify(globalClean);
       try {
         PropertiesService.getScriptProperties().setProperty('HCE_GLOBAL_CENTER_BRANDING_JSON', JSON.stringify(globalClean));
       } catch (e) {}
     }
+    upsertConfigKeys_(mediaUpdates);
     logAudit_(admin.email, 'DRIVE_MEDIA_UPLOAD', kind + ' · ' + safeName + ' (' + safeMime + ', ' + Math.round(bytes.length / 1024) + ' KB)', imgUrl);
     invalidateCache_();
+    if (kind === 'logo') {
+      try { syncMobilePortalCache_(null); } catch (e) {}
+    }
 
     return {
       fileId: file.getId(),
@@ -8433,7 +8582,7 @@ function syncMobilePortalCache_(calShiftsData) {
 
   const branding = getBrandingConfig_();
   let logoSafe = String(branding.logoUrl || '');
-  if (logoSafe.length > 40000) logoSafe = '';
+  if (logoSafe.length > 48000) logoSafe = '';
   const portalMeta = {
     unitCode: inferUnitCodeFromAreaName_(branding.areaName),
     unitName: String(branding.areaName || 'Unidad de Terapia Intensiva'),
@@ -8694,7 +8843,7 @@ function getLauncherSummaryPublic_(params) {
     unit: adminUnitCode,
     unitName: (branding && branding.areaName) || 'Unidad de Terapia Intensiva',
     centerName: (branding && branding.centerName) || 'Hospital de Clínicas del Este',
-    logoUrl: (branding && branding.logoUrl && String(branding.logoUrl).length < 45000) ? String(branding.logoUrl) : '',
+    logoUrl: (branding && branding.logoUrl && String(branding.logoUrl).length < 48000) ? String(branding.logoUrl) : '',
     primaryColor: (branding && branding.colors && branding.colors.primary) || '#0B2D52',
     accentColor: (branding && branding.colors && branding.colors.accent) || '#0D9488',
     mode: mode,

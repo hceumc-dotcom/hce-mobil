@@ -286,6 +286,18 @@ const BASE_ASSET =
     (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
   '/';
 
+const DEFAULT_CLINIC_LOGO_URL = `${BASE_ASSET}assets/aistudio/IMG_1890_49092bc7.jpg`;
+
+function resolveClinicLogoUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return DEFAULT_CLINIC_LOGO_URL;
+  // La URL externa heredada de WordPress suele bloquear CORS/hotlinking; usar copia local oficial idéntica
+  if (/^https?:\/\/hce\.com\.ve\/wp-content\/uploads\/2026\/04\/IMG_1890\.jpg$/i.test(trimmed)) {
+    return DEFAULT_CLINIC_LOGO_URL;
+  }
+  return trimmed;
+}
+
 export function MobileLauncherApp({
   onExitToWorkbench,
   standaloneMode = false,
@@ -296,6 +308,7 @@ export function MobileLauncherApp({
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [headerLogoFailed, setHeaderLogoFailed] = useState<boolean>(false);
   const [iconPreviewUrl, setIconPreviewUrl] = useState<string>(`${BASE_ASSET}pwa-512x512.png`);
   const [badgeApiSupported, setBadgeApiSupported] = useState<boolean>(false);
 
@@ -448,12 +461,12 @@ export function MobileLauncherApp({
         if (data.unitName && data.unitName !== config.unitName) {
           patch.unitName = data.unitName;
         }
-        if (
-          data.logoUrl &&
-          (/^(https:\/\/|data:image\/)/i.test(data.logoUrl)) &&
-          data.logoUrl !== config.logoUrl
-        ) {
-          patch.logoUrl = data.logoUrl;
+        if (data.logoUrl && (/^(https:\/\/|data:image\/)/i.test(data.logoUrl))) {
+          const usableLogo = resolveClinicLogoUrl(data.logoUrl);
+          if (usableLogo !== config.logoUrl) {
+            patch.logoUrl = usableLogo;
+            setHeaderLogoFailed(false);
+          }
         }
         if (data.primaryColor && /^#[0-9a-f]{6}$/i.test(data.primaryColor) && data.primaryColor !== config.primaryColor) {
           patch.primaryColor = data.primaryColor;
@@ -538,8 +551,10 @@ export function MobileLauncherApp({
   // Regenerar icono PNG dinámico (con punto rojo cuando hay mensajes o pacientes) y sincronizar Badging API + manifest
   useEffect(() => {
     let active = true;
+    const effectiveLogo = resolveClinicLogoUrl(config.logoUrl);
     renderLauncherIconDataUrl({
-      logoUrl: config.logoUrl,
+      logoUrl: effectiveLogo,
+      fallbackLogoUrl: DEFAULT_CLINIC_LOGO_URL,
       unitCode: config.unitCode,
       badgeCount,
       hasDot: msgAlertCount > 0,
@@ -986,9 +1001,10 @@ export function MobileLauncherApp({
               </button>
             )}
             <img
-              src={config.logoUrl}
+              src={headerLogoFailed ? DEFAULT_CLINIC_LOGO_URL : resolveClinicLogoUrl(config.logoUrl)}
               alt="HCE"
               draggable={false}
+              onError={() => setHeaderLogoFailed(true)}
               onContextMenu={(e) => e.preventDefault()}
               className="w-8 h-8 rounded-lg bg-white p-0.5 object-contain shrink-0 pointer-events-none select-none no-img-callout"
             />
