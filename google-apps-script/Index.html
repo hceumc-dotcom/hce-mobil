@@ -419,6 +419,12 @@
         margin: 10px auto; max-width: 240px; text-align: center;
       }
 
+      .status-dot-pulse { animation: statusDotPulse 1s ease-in-out infinite; }
+      @keyframes statusDotPulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.45; transform: scale(0.85); }
+      }
+
       @media (max-width: 900px) {
         .layout { flex-direction: column; }
         .sidebar { width: 100%; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -704,10 +710,16 @@
         clinicalDoctorSearch: '',
         selectedChannel: 'general',
         lastSeenMsgCount: 0,
+        manualPresenceOverride: (function () {
+          try {
+            var mp = localStorage.getItem('hce_manual_presence_v1');
+            return (mp === 'busy' || mp === 'dnd') ? mp : '';
+          } catch (e) { return ''; }
+        })(),
         icqPresence: (function () {
           try {
-            var p = localStorage.getItem('hce_icq_presence_v1');
-            return (p === 'online' || p === 'away' || p === 'busy' || p === 'dnd' || p === 'offline') ? p : 'online';
+            var mp2 = localStorage.getItem('hce_manual_presence_v1');
+            return (mp2 === 'busy' || mp2 === 'dnd') ? mp2 : 'online';
           } catch (e) { return 'online'; }
         })(),
         icqSoundMuted: (function () {
@@ -718,6 +730,13 @@
         icqOnlineEmails: {},
         icqPresenceInitialized: false,
         icqSelectedDmMeta: null,
+        isTyping: false,
+        typingTimer: null,
+        lastTypingPing: 0,
+        chatUrgent: false,
+        loadedVoiceChunks: {},
+        loadingVoiceChunks: {},
+        voiceChunkErrors: {},
         voiceRecording: false,
         voiceDraftUrl: '',
         voiceDraftDuration: 0,
@@ -2069,14 +2088,28 @@
           document.addEventListener(evName, onUserInteractionEvent, { passive: true });
         });
         var triggerImmediatePresencePulse = function () {
-          if (STATE.sessionClosed || !STATE.bootCompleted || document.hidden) return;
+          if (STATE.sessionClosed || !STATE.bootCompleted) return;
+          if (document.hidden) {
+            if (typeof syncAutoPresenceWeb === 'function' && !STATE.manualPresenceOverride) {
+              syncAutoPresenceWeb('offline', true);
+            }
+            return;
+          }
           if (checkSessionInactivityWatchdog()) return;
+          if (typeof syncAutoPresenceWeb === 'function') {
+            syncAutoPresenceWeb(STATE.manualPresenceOverride || (STATE.isTyping ? 'typing' : 'online'), true);
+          }
           if (!STATE.lastPollAtMs || (Date.now() - STATE.lastPollAtMs) >= 2500) {
             pollServer();
           }
         };
         document.addEventListener('visibilitychange', triggerImmediatePresencePulse);
         window.addEventListener('focus', triggerImmediatePresencePulse);
+        window.addEventListener('pagehide', function () {
+          if (typeof syncAutoPresenceWeb === 'function' && !STATE.manualPresenceOverride) {
+            syncAutoPresenceWeb('offline', true);
+          }
+        });
       }
     </script>
 
@@ -5032,8 +5065,10 @@
         STATE.waveAnim = requestAnimationFrame(tick);
       }
 
-      var WEB_VOICE_MAX_SECONDS = 20;
-      var WEB_VOICE_MAX_DATA_URL = 48000;
+      var WEB_VOICE_MAX_SECONDS = 300;
+      var WEB_VOICE_MAX_DATA_URL = 3000000;
+      var WEB_LAST_AUTO_PRESENCE = '';
+      var WEB_LAST_AUTO_PRESENCE_AT = 0;
       var WEB_ICQ_AUDIO_CTX = null;
       var WEB_VOICE_RECORDER = null;
       var WEB_VOICE_CHUNKS = [];
@@ -5124,25 +5159,51 @@
         return out;
       }
 
-      function icqFlowerSvg(status, size) {
+      function statusLabelWeb(status) {
+        var st = String(status || 'offline').toLowerCase();
+        if (st === 'typing') return 'Escribiendo…';
+        if (st === 'online') return 'En línea';
+        if (st === 'busy') return 'Ocupado';
+        if (st === 'dnd') return 'No molestar';
+        return 'Desconectado';
+      }
+
+      function statusDotHtml(status, size) {
         var st = String(status || 'offline').toLowerCase();
         var color = '#94A3B8';
-        var center = '#E2E8F0';
-        var title = 'Desconectado';
-        if (st === 'online') { color = '#22C55E'; center = '#FEF08A'; title = 'En línea'; }
-        else if (st === 'away') { color = '#F59E0B'; center = '#FFFFFF'; title = 'Ausente'; }
-        else if (st === 'busy') { color = '#EF4444'; center = '#FEE2E2'; title = 'Ocupado'; }
-        else if (st === 'dnd') { color = '#DC2626'; center = '#1E293B'; title = 'No molestar'; }
+        var extraClass = '';
+        if (st === 'typing') { color = '#0EA5E9'; extraClass = ' status-dot-pulse'; }
+        else if (st === 'online') { color = '#22C55E'; }
+        else if (st === 'busy') { color = '#F59E0B'; }
+        else if (st === 'dnd') { color = '#DC2626'; }
+        var px = size || 10;
+        var title = statusLabelWeb(st);
+        return '<span class="' + extraClass + '" role="img" aria-label="' + title + '" title="' + title + '" style="display:inline-block;width:' + px + 'px;height:' + px + 'px;border-radius:999px;background:' + color + ';border:1.5px solid #FFFFFF;box-shadow:0 0 0 1px rgba(15,23,42,0.12);flex-shrink:0;vertical-align:middle;"></span>';
+      }
+
+      function phoneIconSvg(size) {
+        var px = size || 13;
+        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
+      }
+
+      function waLogoSvg(size) {
         var px = size || 14;
-        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 24 24" style="vertical-align:middle;flex-shrink:0;" role="img" aria-label="' + title + '" title="' + title + '">' +
-          '<circle cx="12" cy="5.5" r="3.4" fill="' + color + '"/>' +
-          '<circle cx="17.8" cy="9" r="3.4" fill="' + color + '"/>' +
-          '<circle cx="17.8" cy="15.2" r="3.4" fill="' + color + '"/>' +
-          '<circle cx="12" cy="18.6" r="3.4" fill="' + color + '"/>' +
-          '<circle cx="6.2" cy="15.2" r="3.4" fill="' + color + '"/>' +
-          '<circle cx="6.2" cy="9" r="3.4" fill="' + color + '"/>' +
-          '<circle cx="12" cy="12" r="3.3" fill="' + center + '" stroke="#0F172A" stroke-width="0.6"/>' +
-        '</svg>';
+        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 32 32" fill="none" style="vertical-align:middle;flex-shrink:0;" aria-hidden="true"><path fill="#25D366" d="M16 3C8.82 3 3 8.82 3 16c0 2.29.6 4.53 1.73 6.5L3 29l6.68-1.7A12.94 12.94 0 0 0 16 29c7.18 0 13-5.82 13-13S23.18 3 16 3Z"/><path fill="#FFFFFF" d="M22.58 19.16c-.3-.15-1.78-.88-2.05-.98-.27-.1-.47-.15-.67.15-.2.3-.77.98-.94 1.18-.17.2-.35.22-.65.07-.3-.15-1.27-.47-2.42-1.49-.9-.8-1.5-1.78-1.67-2.08-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.07-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.05 1.02-1.05 2.5s1.07 2.9 1.22 3.1c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.71.23 1.36.2 1.87.12.57-.09 1.78-.73 2.03-1.43.25-.7.25-1.3.17-1.43-.07-.13-.27-.2-.57-.35Z"/></svg>';
+      }
+
+      function micIconSvg(size) {
+        var px = size || 13;
+        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0;"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>';
+      }
+
+      function sendIconSvg(size) {
+        var px = size || 13;
+        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0;"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>';
+      }
+
+      function alertIconSvg(size) {
+        var px = size || 13;
+        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;flex-shrink:0;"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>';
       }
 
       function getWebIcqAudioCtx() {
@@ -5205,20 +5266,117 @@
         if (!STATE.icqSoundMuted) playWebIcqSound('online', true);
         var btn = document.getElementById('icq-mute-btn');
         if (btn) {
-          btn.textContent = STATE.icqSoundMuted ? 'Tonos silenciados' : 'Tonos ICQ activos';
+          btn.textContent = STATE.icqSoundMuted ? 'Tonos silenciados' : 'Tonos activos';
           btn.style.background = STATE.icqSoundMuted ? '#F1F5F9' : '#ECFDF5';
           btn.style.borderColor = STATE.icqSoundMuted ? '#CBD5E1' : '#A7F3D0';
           btn.style.color = STATE.icqSoundMuted ? '#475569' : '#065F46';
         }
       }
 
-      function handleChangeWebPresence(nextStatus) {
-        STATE.icqPresence = nextStatus || 'online';
-        try { localStorage.setItem('hce_icq_presence_v1', STATE.icqPresence); } catch (e) {}
-        if (STATE.icqPresence === 'online') playWebIcqSound('online');
-        var flw = document.getElementById('icq-my-flower');
-        if (flw) flw.innerHTML = icqFlowerSvg(STATE.icqPresence, 18);
-        google.script.run.withSuccessHandler(function () {}).setUserPresenceStatus(STATE.icqPresence);
+      function computeEffectivePresenceWeb() {
+        if (STATE.manualPresenceOverride === 'busy' || STATE.manualPresenceOverride === 'dnd') {
+          return STATE.manualPresenceOverride;
+        }
+        return STATE.isTyping ? 'typing' : 'online';
+      }
+
+      function refreshMyPresenceBadgeWeb() {
+        var eff = computeEffectivePresenceWeb();
+        STATE.icqPresence = eff;
+        var dot = document.getElementById('my-presence-dot');
+        if (dot) dot.innerHTML = statusDotHtml(eff, 11);
+        var lbl = document.getElementById('my-presence-label');
+        if (lbl) lbl.textContent = statusLabelWeb(eff);
+        var busyBtn = document.getElementById('presence-btn-busy');
+        if (busyBtn) {
+          var isBusy = STATE.manualPresenceOverride === 'busy';
+          busyBtn.style.background = isBusy ? '#F59E0B' : '#FFFFFF';
+          busyBtn.style.borderColor = isBusy ? '#D97706' : '#CBD5E1';
+          busyBtn.style.color = isBusy ? '#FFFFFF' : '#334155';
+        }
+        var dndBtn = document.getElementById('presence-btn-dnd');
+        if (dndBtn) {
+          var isDnd = STATE.manualPresenceOverride === 'dnd';
+          dndBtn.style.background = isDnd ? '#DC2626' : '#FFFFFF';
+          dndBtn.style.borderColor = isDnd ? '#B91C1C' : '#CBD5E1';
+          dndBtn.style.color = isDnd ? '#FFFFFF' : '#334155';
+        }
+      }
+
+      function syncAutoPresenceWeb(nextStatus, force) {
+        if (!STATE.user || (!STATE.user.isBootstrapAdmin && STATE.user.role === 'pending')) return;
+        var st = String(nextStatus || 'online').toLowerCase();
+        var now = Date.now();
+        if (!force && WEB_LAST_AUTO_PRESENCE === st && (now - WEB_LAST_AUTO_PRESENCE_AT) < 4000) return;
+        WEB_LAST_AUTO_PRESENCE = st;
+        WEB_LAST_AUTO_PRESENCE_AT = now;
+        try {
+          google.script.run.withSuccessHandler(function () {}).withFailureHandler(function () {}).setUserPresenceStatus(st);
+        } catch (e) {}
+      }
+
+      function toggleManualPresenceWeb(mode) {
+        var next = (STATE.manualPresenceOverride === mode) ? '' : mode;
+        STATE.manualPresenceOverride = next;
+        try {
+          if (next) localStorage.setItem('hce_manual_presence_v1', next);
+          else localStorage.removeItem('hce_manual_presence_v1');
+        } catch (e) {}
+        refreshMyPresenceBadgeWeb();
+        var eff = computeEffectivePresenceWeb();
+        if (eff === 'online') playWebIcqSound('online');
+        syncAutoPresenceWeb(eff, true);
+      }
+
+      function clearWebChatTyping(skipSync) {
+        if (STATE.typingTimer) { clearTimeout(STATE.typingTimer); STATE.typingTimer = null; }
+        var wasTyping = STATE.isTyping;
+        STATE.isTyping = false;
+        refreshMyPresenceBadgeWeb();
+        if (wasTyping && !skipSync && !STATE.manualPresenceOverride) {
+          syncAutoPresenceWeb('online', true);
+        }
+      }
+
+      function handleWebChatTyping(val) {
+        var hasText = String(val || '').trim().length > 0;
+        if (!hasText) {
+          clearWebChatTyping(false);
+          return;
+        }
+        STATE.isTyping = true;
+        refreshMyPresenceBadgeWeb();
+        if (!STATE.manualPresenceOverride) {
+          var now = Date.now();
+          if (!STATE.lastTypingPing || (now - STATE.lastTypingPing) > 4000) {
+            STATE.lastTypingPing = now;
+            syncAutoPresenceWeb('typing', true);
+          }
+        }
+        if (STATE.typingTimer) clearTimeout(STATE.typingTimer);
+        STATE.typingTimer = setTimeout(function () {
+          STATE.typingTimer = null;
+          STATE.isTyping = false;
+          refreshMyPresenceBadgeWeb();
+          if (!STATE.manualPresenceOverride) {
+            syncAutoPresenceWeb('online', true);
+          }
+        }, 3500);
+      }
+
+      function toggleWebChatUrgent() {
+        STATE.chatUrgent = !STATE.chatUrgent;
+        refreshWebUrgentButton();
+      }
+
+      function refreshWebUrgentButton() {
+        var btn = document.getElementById('chat-urg-btn');
+        if (!btn) return;
+        var active = !!STATE.chatUrgent;
+        btn.style.background = active ? '#DC2626' : '#FFFFFF';
+        btn.style.borderColor = active ? '#B91C1C' : '#CBD5E1';
+        btn.style.color = active ? '#FFFFFF' : '#334155';
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       }
 
       function normalizeWaDigitsWeb(rawPhone) {
@@ -5245,16 +5403,49 @@
         return s.indexOf('dm2__') === 0 || s.indexOf('dm_') === 0;
       }
 
-      function makeSymmetricDmIdWeb(emailA, emailBOrFallback) {
-        function slug(v) {
-          return String(v || '').trim().toLowerCase()
-            .replace(/[^a-z0-9]/g, '_')
-            .replace(/_+/g, '_')
-            .replace(/^_|_$/g, '')
-            .slice(0, 32);
+      function slugPartWeb(v) {
+        return String(v || '').trim().toLowerCase()
+          .replace(/[^a-z0-9]/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^_|_$/g, '')
+          .slice(0, 32);
+      }
+
+      function normalizePersonWeb(raw) {
+        var s = String(raw || '').trim().toLowerCase();
+        if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        s = s.replace(/^(dr|dra|lic|enf|mg|esp|ing|sr|sra)\.?\s+/i, '');
+        return s.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+      }
+
+      function emailPrefixSlugWeb(email) {
+        var e = String(email || '').trim().toLowerCase();
+        var at = e.indexOf('@');
+        return slugPartWeb(at > 0 ? e.slice(0, at) : e);
+      }
+
+      function humanizeSlugWeb(slug) {
+        var parts = String(slug || '').split('_').filter(function (p) { return !!p; });
+        var drop = { gmail: 1, com: 1, hotmail: 1, yahoo: 1, outlook: 1, icloud: 1, org: 1, net: 1, ve: 1 };
+        var filtered = [];
+        for (var i = 0; i < parts.length; i++) {
+          if (i > 0 && drop[parts[i]]) break;
+          filtered.push(parts[i].charAt(0).toUpperCase() + parts[i].slice(1));
         }
-        var a = slug(emailA);
-        var b = slug(emailBOrFallback);
+        return filtered.join(' ') || 'Contacto';
+      }
+
+      function parseDm2ParticipantsWeb(chId) {
+        var s = String(chId || '');
+        if (s.indexOf('dm2__') !== 0) return null;
+        var parts = s.slice(5).split('__');
+        if (parts.length < 2 || !parts[0] || !parts[1]) return null;
+        return [parts[0], parts[1]];
+      }
+
+      function makeSymmetricDmIdWeb(emailA, emailBOrFallback) {
+        var a = slugPartWeb(emailA);
+        var b = slugPartWeb(emailBOrFallback);
         if (!a || !b) return 'dm_' + (b || a || 'equipo').slice(0, 60);
         var pair = [a, b].sort();
         return 'dm2__' + pair[0] + '__' + pair[1];
@@ -5267,15 +5458,35 @@
         return mm + ':' + (ss < 10 ? '0' : '') + ss;
       }
 
-      function isOwnMessageWeb(m) {
+      function isSelfIdentityWeb(email, name) {
         var u = STATE.user || {};
         var myEmail = String(u.email || '').trim().toLowerCase();
-        var sEmail = String(m.senderEmail || '').trim().toLowerCase();
-        if (myEmail && sEmail && myEmail === sEmail) return true;
-        var myName = String(u.name || '').trim().toLowerCase();
-        var sName = String(m.senderName || '').trim().toLowerCase();
-        if (myName && sName && myName === sName) return true;
+        var myPrefix = emailPrefixSlugWeb(myEmail);
+        var myNameNorm = normalizePersonWeb(u.name || '');
+
+        var tEmail = String(email || '').trim().toLowerCase();
+        if (myEmail && tEmail && myEmail === tEmail) return true;
+        var tPrefix = emailPrefixSlugWeb(tEmail);
+        if (myPrefix && tPrefix && myPrefix === tPrefix) return true;
+
+        var tNameNorm = normalizePersonWeb(name || '');
+        if (myNameNorm && tNameNorm && myNameNorm === tNameNorm) return true;
+        if (myPrefix && tNameNorm && myPrefix.replace(/_/g, ' ') === tNameNorm) return true;
         return false;
+      }
+
+      function isOwnMessageWeb(m) {
+        if (!m) return false;
+        return isSelfIdentityWeb(m.senderEmail, m.senderName);
+      }
+
+      function presencePriorityRankWeb(st) {
+        var s = String(st || 'offline').toLowerCase();
+        if (s === 'typing') return 0;
+        if (s === 'online') return 1;
+        if (s === 'busy') return 2;
+        if (s === 'dnd') return 3;
+        return 4;
       }
 
       function handleIcqSnapshotSignals(snap) {
@@ -5306,8 +5517,8 @@
         for (var j = 0; j < roster.length; j++) {
           var c = roster[j];
           var key = String(c.email || c.name || '').trim().toLowerCase();
-          if (!key || key === myEmail) continue;
-          if (c.onlineStatus === 'online') {
+          if (!key || key === myEmail || isSelfIdentityWeb(c.email, c.name)) continue;
+          if (c.onlineStatus === 'online' || c.onlineStatus === 'typing') {
             onlineNext[key] = true;
             if (STATE.icqPresenceInitialized && !STATE.icqOnlineEmails[key]) {
               someoneOnline = true;
@@ -5343,8 +5554,11 @@
         for (var i = 0; i < sources.length; i++) {
           var s = sources[i];
           if (!s || !s.name) continue;
+          if (isSelfIdentityWeb(s.email, s.name)) continue;
           var key = String(s.email || s.name).trim().toLowerCase();
           if (!key) continue;
+          var st = String(s.onlineStatus || 'offline').toLowerCase();
+          if (st !== 'typing' && st !== 'online' && st !== 'busy' && st !== 'dnd') st = 'offline';
           if (!map[key]) {
             var entry = {
               id: s.id || key,
@@ -5352,20 +5566,22 @@
               role: s.role || 'Equipo clínico',
               email: s.email || '',
               phone: s.phone || '',
-              onlineStatus: s.onlineStatus || 'offline'
+              onlineStatus: st
             };
             map[key] = entry;
             out.push(entry);
           } else {
             if (!map[key].phone && s.phone) map[key].phone = s.phone;
             if (!map[key].email && s.email) map[key].email = s.email;
-            if (s.onlineStatus === 'online') map[key].onlineStatus = 'online';
+            if (presencePriorityRankWeb(st) < presencePriorityRankWeb(map[key].onlineStatus)) {
+              map[key].onlineStatus = st;
+            }
           }
         }
         out.sort(function (a, b) {
-          var rankA = a.onlineStatus === 'online' ? 0 : (a.onlineStatus === 'away' ? 1 : 2);
-          var rankB = b.onlineStatus === 'online' ? 0 : (b.onlineStatus === 'away' ? 1 : 2);
-          if (rankA !== rankB) return rankA - rankB;
+          var ra = presencePriorityRankWeb(a.onlineStatus);
+          var rb = presencePriorityRankWeb(b.onlineStatus);
+          if (ra !== rb) return ra - rb;
           return String(a.name || '').localeCompare(String(b.name || ''));
         });
         return out;
@@ -5377,6 +5593,17 @@
         var msgs = (snap && snap.messages) || [];
         var roster = buildWebChatRoster(snap);
         var myEmail = String((STATE.user && STATE.user.email) || '').trim().toLowerCase();
+        var mySlug = slugPartWeb(myEmail);
+        var myPrefixSlug = emailPrefixSlugWeb(myEmail);
+        var myNameSlug = slugPartWeb((STATE.user && STATE.user.name) || '');
+
+        function isMySlug(sl) {
+          if (!sl) return false;
+          if (mySlug && sl === mySlug) return true;
+          if (myPrefixSlug && sl === myPrefixSlug) return true;
+          if (myNameSlug && sl === myNameSlug) return true;
+          return false;
+        }
 
         function countFor(cid) {
           var n = 0;
@@ -5384,6 +5611,27 @@
             if (String(msgs[k].channelId || 'general') === cid) n++;
           }
           return n;
+        }
+
+        function findRosterBySlug(sl) {
+          if (!sl) return null;
+          for (var r = 0; r < roster.length; r++) {
+            var c = roster[r];
+            var cs = slugPartWeb(c.email);
+            var cp = emailPrefixSlugWeb(c.email);
+            var cn = slugPartWeb(c.name);
+            if ((cs && cs === sl) || (cp && cp === sl) || (cn && cn === sl)) return c;
+          }
+          return null;
+        }
+
+        function findRosterByEmail(em) {
+          var low = String(em || '').trim().toLowerCase();
+          if (!low) return null;
+          for (var r = 0; r < roster.length; r++) {
+            if (roster[r].email && String(roster[r].email).trim().toLowerCase() === low) return roster[r];
+          }
+          return null;
         }
 
         var general = [{
@@ -5413,55 +5661,106 @@
           };
         });
 
-        function findDmContact(chId, sampleMsg) {
-          for (var r = 0; r < roster.length; r++) {
-            var c = roster[r];
-            var symId = makeSymmetricDmIdWeb(myEmail, c.email || c.name || c.id);
-            if (symId === chId) return c;
-            var leg = 'dm_' + String(c.email || c.name || c.id || '').toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 60);
-            if (leg === chId) return c;
-          }
-          if (sampleMsg && sampleMsg.senderEmail && String(sampleMsg.senderEmail).toLowerCase() !== myEmail) {
-            for (var r2 = 0; r2 < roster.length; r2++) {
-              if (roster[r2].email && roster[r2].email.toLowerCase() === String(sampleMsg.senderEmail).toLowerCase()) {
-                return roster[r2];
-              }
-            }
-          }
-          return null;
-        }
-
-        var seenDm = {};
-        var dmChans = [];
+        var dmGroups = {};
+        var dmOrder = [];
         for (var i = 0; i < msgs.length; i++) {
           var m = msgs[i];
           var cid = String(m.channelId || '');
-          if (!isDmChannelWeb(cid) || seenDm[cid]) continue;
-          seenDm[cid] = true;
-          var contact = findDmContact(cid, m);
-          var rawTitle = String(m.patientName || '').replace(/^Mensaje directo\s*·\s*/i, '').trim();
-          var title = (contact && contact.name) || rawTitle || m.senderName || 'Mensaje directo';
+          if (!isDmChannelWeb(cid)) continue;
+          if (!dmGroups[cid]) {
+            dmGroups[cid] = [];
+            dmOrder.push(cid);
+          }
+          dmGroups[cid].push(m);
+        }
+
+        var dmChans = [];
+        var seenDm = {};
+        for (var g = 0; g < dmOrder.length; g++) {
+          var chId = dmOrder[g];
+          var chMsgs = dmGroups[chId];
+          var userParticipated = false;
+          var otherMsg = null;
+          var rawTitleCandidate = '';
+          for (var x = 0; x < chMsgs.length; x++) {
+            var mm = chMsgs[x];
+            if (isOwnMessageWeb(mm)) {
+              userParticipated = true;
+            } else if (!otherMsg) {
+              otherMsg = mm;
+            }
+            var rt = String(mm.patientName || '').replace(/^Mensaje directo\s*·\s*/i, '').trim();
+            if (rt && !isSelfIdentityWeb('', rt) && !rawTitleCandidate) {
+              rawTitleCandidate = rt;
+            }
+          }
+
+          var pair = parseDm2ParticipantsWeb(chId);
+          var belongsToMe = false;
+          var otherSlug = '';
+          if (pair) {
+            if (isMySlug(pair[0])) { belongsToMe = true; otherSlug = pair[1]; }
+            else if (isMySlug(pair[1])) { belongsToMe = true; otherSlug = pair[0]; }
+            else if (userParticipated) { belongsToMe = true; otherSlug = pair[0]; }
+          } else {
+            var legSlug = chId.replace(/^dm_/, '');
+            if (userParticipated || isMySlug(legSlug)) {
+              belongsToMe = true;
+              otherSlug = isMySlug(legSlug) ? '' : legSlug;
+            }
+          }
+          if (!belongsToMe) continue;
+
+          var contact = (otherSlug ? findRosterBySlug(otherSlug) : null) ||
+            (otherMsg ? findRosterByEmail(otherMsg.senderEmail) : null);
+          if (!contact && otherMsg && otherMsg.senderName) {
+            for (var r2 = 0; r2 < roster.length; r2++) {
+              if (normalizePersonWeb(roster[r2].name) === normalizePersonWeb(otherMsg.senderName)) {
+                contact = roster[r2];
+                break;
+              }
+            }
+          }
+
+          var title = '';
+          if (contact && contact.name) {
+            title = contact.name;
+          } else if (otherMsg && otherMsg.senderName && !isSelfIdentityWeb(otherMsg.senderEmail, otherMsg.senderName)) {
+            title = otherMsg.senderName;
+          } else if (rawTitleCandidate) {
+            title = rawTitleCandidate;
+          } else if (otherSlug) {
+            title = humanizeSlugWeb(otherSlug);
+          } else {
+            title = 'Destinatario';
+          }
+
+          seenDm[chId] = true;
           dmChans.push({
-            id: cid,
+            id: chId,
             kind: 'dm',
             title: title,
-            subtitle: (contact && contact.role) || 'Chat directo móvil/web',
-            count: countFor(cid),
+            subtitle: (contact && contact.role) || 'Chat directo',
+            count: chMsgs.length,
             phone: (contact && contact.phone) || '',
             onlineStatus: (contact && contact.onlineStatus) || 'offline'
           });
         }
 
         if (STATE.icqSelectedDmMeta && STATE.icqSelectedDmMeta.id && !seenDm[STATE.icqSelectedDmMeta.id]) {
-          dmChans.push({
-            id: STATE.icqSelectedDmMeta.id,
-            kind: 'dm',
-            title: STATE.icqSelectedDmMeta.name || 'Directo',
-            subtitle: STATE.icqSelectedDmMeta.role || 'Chat directo móvil/web',
-            count: countFor(STATE.icqSelectedDmMeta.id),
-            phone: STATE.icqSelectedDmMeta.phone || '',
-            onlineStatus: STATE.icqSelectedDmMeta.onlineStatus || 'offline'
-          });
+          var meta = STATE.icqSelectedDmMeta;
+          if (!isSelfIdentityWeb(meta.email, meta.name)) {
+            var metaContact = findRosterByEmail(meta.email) || findRosterBySlug(slugPartWeb(meta.name));
+            dmChans.push({
+              id: meta.id,
+              kind: 'dm',
+              title: (metaContact && metaContact.name) || meta.name || 'Directo',
+              subtitle: (metaContact && metaContact.role) || meta.role || 'Chat directo',
+              count: countFor(meta.id),
+              phone: (metaContact && metaContact.phone) || meta.phone || '',
+              onlineStatus: (metaContact && metaContact.onlineStatus) || meta.onlineStatus || 'offline'
+            });
+          }
         }
 
         return {
@@ -5485,6 +5784,7 @@
         var role = decodeURIComponent(encRole || '');
         var phone = decodeURIComponent(encPhone || '');
         var status = decodeURIComponent(encStatus || 'offline');
+        if (isSelfIdentityWeb(email, name)) return;
         var myEmail = String((STATE.user && STATE.user.email) || '').trim().toLowerCase();
         var dmId = makeSymmetricDmIdWeb(myEmail, email || name);
         STATE.icqSelectedDmMeta = { id: dmId, email: email, name: name, role: role, phone: phone, onlineStatus: status };
@@ -5502,12 +5802,13 @@
         function renderChanBtn(c) {
           var active = c.id === STATE.selectedChannel;
           var encId = encodeURIComponent(String(c.id || ''));
+          var sub = (c.kind === 'dm' && c.onlineStatus === 'typing') ? 'Escribiendo…' : c.subtitle;
           return '<button type="button" onclick="selectWebChatChannel(&#39;' + encId + '&#39;)" style="width:100%;text-align:left;padding:7px 9px;border-radius:8px;border:1px solid ' + (active ? '#0B2D52' : '#E2E8F0') + ';background:' + (active ? '#0B2D52' : '#FFFFFF') + ';color:' + (active ? '#FFFFFF' : '#0F172A') + ';display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;margin-bottom:4px;">' +
-            '<div style="min-width:0;display:flex;align-items:center;gap:6px;">' +
-              (c.kind === 'dm' ? icqFlowerSvg(c.onlineStatus, 13) : '') +
+            '<div style="min-width:0;display:flex;align-items:center;gap:7px;">' +
+              (c.kind === 'dm' ? statusDotHtml(c.onlineStatus, 10) : '') +
               '<div style="min-width:0;">' +
                 '<div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(c.title) + '</div>' +
-                '<div style="font-size:10px;opacity:' + (active ? '0.8' : '0.65') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(c.subtitle) + '</div>' +
+                '<div style="font-size:10px;color:' + (c.kind === 'dm' && c.onlineStatus === 'typing' ? (active ? '#7DD3FC' : '#0284C7') : 'inherit') + ';opacity:' + (c.kind === 'dm' && c.onlineStatus === 'typing' ? '1' : (active ? '0.8' : '0.65')) + ';font-weight:' + (c.kind === 'dm' && c.onlineStatus === 'typing' ? '700' : '400') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(sub) + '</div>' +
               '</div>' +
             '</div>' +
             (c.count > 0 ? '<span style="min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:' + (active ? '#0D9488' : '#E2E8F0') + ';color:' + (active ? '#fff' : '#0F172A') + ';font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">' + c.count + '</span>' : '') +
@@ -5522,10 +5823,10 @@
           ? data.patients.map(renderChanBtn).join('')
           : '<div style="font-size:11px;color:#64748B;padding:4px 2px;">Sin pacientes activos.</div>';
 
-        html += '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:10px 0 4px;">Chats Móvil / Directos (' + data.dms.length + ')</div>';
+        html += '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:10px 0 4px;">Mis Chats Directos (' + data.dms.length + ')</div>';
         html += data.dms.length
           ? data.dms.map(renderChanBtn).join('')
-          : '<div style="font-size:11px;color:#64748B;padding:4px 2px;">Aún sin chats directos.</div>';
+          : '<div style="font-size:11px;color:#64748B;padding:4px 2px;">Aún sin chats iniciados.</div>';
 
         if (data.roster.length) {
           html += '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:10px 0 4px;">Personal del Equipo</div>';
@@ -5537,20 +5838,45 @@
             var es = encodeURIComponent(String(m.onlineStatus || 'offline'));
             var tel = buildTelUrlWeb(m.phone);
             var wa = buildWhatsAppUrlWeb(m.phone, 'Hola ' + m.name + ', te contacto desde HCE.');
-            return '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 7px;border-radius:7px;border:1px solid #E2E8F0;background:#F8FAFC;margin-bottom:4px;">' +
-              '<button type="button" onclick="openWebDirectChat(&#39;' + ee + '&#39;,&#39;' + en + '&#39;,&#39;' + er + '&#39;,&#39;' + ep + '&#39;,&#39;' + es + '&#39;)" style="flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:left;cursor:pointer;display:flex;align-items:center;gap:6px;">' +
-                icqFlowerSvg(m.onlineStatus, 13) +
+            return '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 7px;border-radius:7px;border:1px solid #E2E8F0;background:#F8FAFC;margin-bottom:4px;">' +
+              '<button type="button" onclick="openWebDirectChat(&#39;' + ee + '&#39;,&#39;' + en + '&#39;,&#39;' + er + '&#39;,&#39;' + ep + '&#39;,&#39;' + es + '&#39;)" style="flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:left;cursor:pointer;display:flex;align-items:center;gap:7px;">' +
+                statusDotHtml(m.onlineStatus, 10) +
                 '<span style="font-size:11px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(m.name) + '</span>' +
               '</button>' +
-              '<div style="display:flex;gap:3px;flex-shrink:0;">' +
-                (tel ? '<a href="' + esc(tel) + '" title="Llamar" style="font-size:10px;padding:2px 5px;border-radius:5px;background:#fff;border:1px solid #CBD5E1;color:#0B2D52;text-decoration:none;font-weight:700;">Tel</a>' : '') +
-                (wa ? '<a href="' + esc(wa) + '" target="_blank" rel="noopener noreferrer" title="WhatsApp" style="font-size:10px;padding:2px 5px;border-radius:5px;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;text-decoration:none;font-weight:700;">WA</a>' : '') +
+              '<div style="display:flex;gap:4px;flex-shrink:0;">' +
+                (tel ? '<a href="' + esc(tel) + '" title="Llamar a ' + esc(m.name) + '" aria-label="Llamar a ' + esc(m.name) + '" style="width:26px;height:26px;border-radius:6px;background:#FFFFFF;border:1px solid #CBD5E1;color:#0B2D52;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">' + phoneIconSvg(13) + '</a>' : '') +
+                (wa ? '<a href="' + esc(wa) + '" target="_blank" rel="noopener noreferrer" title="WhatsApp a ' + esc(m.name) + '" aria-label="WhatsApp a ' + esc(m.name) + '" style="width:26px;height:26px;border-radius:6px;background:#ECFDF5;border:1px solid #A7F3D0;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">' + waLogoSvg(15) + '</a>' : '') +
               '</div>' +
             '</div>';
           }).join('');
         }
 
         box.innerHTML = html;
+      }
+
+      function loadWebVoiceChunk(encRef) {
+        var ref = decodeURIComponent(encRef || '');
+        if (!ref || STATE.loadedVoiceChunks[ref] || STATE.loadingVoiceChunks[ref]) return;
+        STATE.loadingVoiceChunks[ref] = true;
+        STATE.voiceChunkErrors[ref] = '';
+        renderChatMessagesOnly();
+        google.script.run
+          .withSuccessHandler(function (res) {
+            STATE.loadingVoiceChunks[ref] = false;
+            var url = (res && typeof res === 'object') ? String(res.audioUrl || '') : String(res || '');
+            if (url && url.indexOf('data:') === 0) {
+              STATE.loadedVoiceChunks[ref] = url;
+            } else {
+              STATE.voiceChunkErrors[ref] = 'No se pudo recuperar el audio.';
+            }
+            renderChatMessagesOnly();
+          })
+          .withFailureHandler(function () {
+            STATE.loadingVoiceChunks[ref] = false;
+            STATE.voiceChunkErrors[ref] = 'Error cargando la nota de voz.';
+            renderChatMessagesOnly();
+          })
+          .getVoiceAudioData(ref);
       }
 
       function renderChatVoiceArea() {
@@ -5568,7 +5894,7 @@
           box.innerHTML = '<div style="display:grid;gap:6px;padding:8px 10px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;">' +
             '<audio controls src="' + esc(STATE.voiceDraftUrl) + '" style="width:100%;height:34px;"></audio>' +
             '<div style="display:flex;gap:6px;">' +
-              '<button type="button" class="btn btn-teal" style="flex:1;justify-content:center;padding:5px 10px;font-size:12px;" onclick="sendWebVoiceMessage()">Enviar nota de voz (' + formatVoiceDurWeb(STATE.voiceDraftDuration) + ')</button>' +
+              '<button type="button" class="btn btn-teal" style="flex:1;justify-content:center;padding:5px 10px;font-size:12px;" onclick="sendWebVoiceMessage()">' + sendIconSvg(13) + ' Enviar nota de voz (' + formatVoiceDurWeb(STATE.voiceDraftDuration) + ')</button>' +
               '<button type="button" class="btn" style="padding:5px 10px;font-size:12px;" onclick="cancelWebVoiceRecording()">Borrar</button>' +
             '</div>' +
           '</div>';
@@ -5640,7 +5966,7 @@
               break;
             }
           }
-          var opts = chosen ? { mimeType: chosen, audioBitsPerSecond: 14000 } : { audioBitsPerSecond: 14000 };
+          var opts = chosen ? { mimeType: chosen, audioBitsPerSecond: 12000 } : { audioBitsPerSecond: 12000 };
           var rec = new MediaRecorder(stream, opts);
           WEB_VOICE_RECORDER = rec;
           WEB_VOICE_CHUNKS = [];
@@ -5660,7 +5986,7 @@
               if (!url) {
                 STATE.voiceError = 'No se pudo procesar el audio.';
               } else if (url.length > WEB_VOICE_MAX_DATA_URL) {
-                STATE.voiceError = 'Nota demasiado larga (>48 KB). Graba un audio más breve (5–15 s).';
+                STATE.voiceError = 'Nota demasiado grande (>3 MB). Graba un audio más breve (máx. 5 min).';
               } else {
                 STATE.voiceDraftUrl = url;
                 STATE.voiceDraftDuration = dur;
@@ -5691,19 +6017,23 @@
         var data = buildWebChatChannels(STATE.snapshot);
         var active = data.all.find(function (c) { return c.id === STATE.selectedChannel; }) || data.general[0];
         var label = 'Nota de voz (' + formatVoiceDurWeb(STATE.voiceDraftDuration) + ')';
-        var urgEl = document.getElementById('chat-urg');
-        var urg = (urgEl && urgEl.checked) ? 'urgent' : 'normal';
+        var urg = STATE.chatUrgent ? 'urgent' : 'normal';
         var patLabel = active.kind === 'dm' ? ('Mensaje directo · ' + active.title) : active.title;
         google.script.run.withSuccessHandler(function (snap) {
           STATE.snapshot = snap;
           STATE.voiceDraftUrl = '';
           STATE.voiceDraftDuration = 0;
           STATE.voiceError = '';
+          STATE.chatUrgent = false;
+          refreshWebUrgentButton();
           playWebIcqSound('outgoing');
           renderChatSidebarOnly();
           renderChatMessagesOnly();
           renderChatVoiceArea();
           updateHud();
+        }).withFailureHandler(function () {
+          STATE.voiceError = 'No se pudo enviar la nota de voz.';
+          renderChatVoiceArea();
         }).sendCaseMessage(STATE.selectedChannel, patLabel, label, urg, 'voice', STATE.voiceDraftUrl, STATE.voiceDraftDuration);
       }
 
@@ -5711,22 +6041,24 @@
         var bedOpts = (snap.beds || []).map(function (bed) {
           return '<option value="' + esc(bed.code) + '">' + esc(bed.code) + '</option>';
         }).join('');
+        var effStatus = computeEffectivePresenceWeb();
+        var isBusy = STATE.manualPresenceOverride === 'busy';
+        var isDnd = STATE.manualPresenceOverride === 'dnd';
+        var urgActive = !!STATE.chatUrgent;
 
         view.innerHTML =
           '<div class="card" style="margin-bottom:14px;padding:10px 14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">' +
-            '<div style="display:flex;align-items:center;gap:8px;">' +
-              '<span id="icq-my-flower">' + icqFlowerSvg(STATE.icqPresence, 18) + '</span>' +
-              '<strong style="color:var(--navy);font-size:13px;">Mensajería Clínica (ICQ)</strong>' +
-              '<select onchange="handleChangeWebPresence(this.value)" style="width:auto;padding:4px 8px;font-size:12px;">' +
-                '<option value="online"' + (STATE.icqPresence === 'online' ? ' selected' : '') + '>En línea</option>' +
-                '<option value="away"' + (STATE.icqPresence === 'away' ? ' selected' : '') + '>Ausente</option>' +
-                '<option value="busy"' + (STATE.icqPresence === 'busy' ? ' selected' : '') + '>Ocupado</option>' +
-                '<option value="dnd"' + (STATE.icqPresence === 'dnd' ? ' selected' : '') + '>No molestar</option>' +
-                '<option value="offline"' + (STATE.icqPresence === 'offline' ? ' selected' : '') + '>Invisible / Desconectado</option>' +
-              '</select>' +
+            '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">' +
+              '<span id="my-presence-dot">' + statusDotHtml(effStatus, 11) + '</span>' +
+              '<strong style="color:var(--navy);font-size:13px;">Mensajería Clínica</strong>' +
+              '<span id="my-presence-label" style="font-size:11px;font-weight:700;color:#475569;background:#F1F5F9;border:1px solid #E2E8F0;padding:2px 8px;border-radius:999px;">' + esc(statusLabelWeb(effStatus)) + '</span>' +
+              '<div style="display:inline-flex;align-items:center;gap:5px;margin-left:4px;">' +
+                '<button type="button" id="presence-btn-busy" onclick="toggleManualPresenceWeb(&#39;busy&#39;)" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid ' + (isBusy ? '#D97706' : '#CBD5E1') + ';background:' + (isBusy ? '#F59E0B' : '#FFFFFF') + ';color:' + (isBusy ? '#FFFFFF' : '#334155') + ';">' + statusDotHtml('busy', 8) + 'Ocupado</button>' +
+                '<button type="button" id="presence-btn-dnd" onclick="toggleManualPresenceWeb(&#39;dnd&#39;)" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid ' + (isDnd ? '#B91C1C' : '#CBD5E1') + ';background:' + (isDnd ? '#DC2626' : '#FFFFFF') + ';color:' + (isDnd ? '#FFFFFF' : '#334155') + ';">' + statusDotHtml('dnd', 8) + 'No molestar</button>' +
+              '</div>' +
             '</div>' +
             '<button type="button" id="icq-mute-btn" onclick="toggleWebIcqMute()" style="padding:5px 11px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ' + (STATE.icqSoundMuted ? '#CBD5E1' : '#A7F3D0') + ';background:' + (STATE.icqSoundMuted ? '#F1F5F9' : '#ECFDF5') + ';color:' + (STATE.icqSoundMuted ? '#475569' : '#065F46') + ';">' +
-              (STATE.icqSoundMuted ? 'Tonos silenciados' : 'Tonos ICQ activos') +
+              (STATE.icqSoundMuted ? 'Tonos silenciados' : 'Tonos activos') +
             '</button>' +
           '</div>' +
 
@@ -5738,10 +6070,10 @@
                 '<div id="chat-feed" style="height:350px;overflow-y:auto;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;"></div>' +
                 '<div id="icq-voice-box" style="margin-bottom:8px;"></div>' +
                 '<form onsubmit="submitChat(event)" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
-                  '<input id="chat-input" class="input" style="flex:1;min-width:180px;" placeholder="Escribir mensaje clínico..." required />' +
-                  '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;margin:0;font-size:12px;"><input type="checkbox" id="chat-urg"> Urgente</label>' +
-                  '<button type="button" class="btn" style="padding:7px 11px;font-size:12px;" onclick="startWebVoiceRecording()" title="Grabar nota de voz (máx. 20s)">Voz</button>' +
-                  '<button type="submit" class="btn btn-primary" style="padding:7px 14px;font-size:12px;">Enviar</button>' +
+                  '<input id="chat-input" class="input" style="flex:1;min-width:180px;" placeholder="Escribir mensaje clínico..." oninput="handleWebChatTyping(this.value)" required />' +
+                  '<button type="button" id="chat-urg-btn" aria-pressed="' + (urgActive ? 'true' : 'false') + '" onclick="toggleWebChatUrgent()" style="display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ' + (urgActive ? '#B91C1C' : '#CBD5E1') + ';background:' + (urgActive ? '#DC2626' : '#FFFFFF') + ';color:' + (urgActive ? '#FFFFFF' : '#334155') + ';">' + alertIconSvg(13) + 'Urgente</button>' +
+                  '<button type="button" class="btn" style="display:inline-flex;align-items:center;gap:5px;padding:7px 11px;font-size:12px;font-weight:700;" onclick="startWebVoiceRecording()" title="Grabar nota de voz (máx. 5 min)">' + micIconSvg(13) + 'Voz</button>' +
+                  '<button type="submit" class="btn btn-primary" style="display:inline-flex;align-items:center;gap:5px;padding:7px 14px;font-size:12px;font-weight:700;">' + sendIconSvg(13) + 'Enviar</button>' +
                 '</form>' +
               '</div>' +
             '</div>' +
@@ -5766,6 +6098,7 @@
         renderChatSidebarOnly();
         renderChatMessagesOnly();
         renderChatVoiceArea();
+        if (!STATE.manualPresenceOverride) syncAutoPresenceWeb('online', true);
       }
 
       function renderChatMessagesOnly() {
@@ -5784,17 +6117,18 @@
         if (hdr) {
           var telUrl = buildTelUrlWeb(active.phone);
           var waUrl = buildWhatsAppUrlWeb(active.phone, 'Hola, consulta sobre ' + active.title + ' (HCE).');
+          var hdrSub = active.kind === 'dm' ? statusLabelWeb(active.onlineStatus) : active.subtitle;
           hdr.innerHTML =
             '<div style="display:flex;align-items:center;gap:8px;min-width:0;">' +
-              (active.kind === 'dm' ? icqFlowerSvg(active.onlineStatus, 16) : '') +
+              (active.kind === 'dm' ? statusDotHtml(active.onlineStatus, 11) : '') +
               '<div style="min-width:0;">' +
                 '<div style="font-size:13px;font-weight:800;color:var(--navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(active.title) + '</div>' +
-                '<div style="font-size:11px;color:var(--muted);">' + esc(active.subtitle) + '</div>' +
+                '<div style="font-size:11px;color:' + (active.kind === 'dm' && active.onlineStatus === 'typing' ? '#0284C7' : 'var(--muted)') + ';font-weight:' + (active.kind === 'dm' && active.onlineStatus === 'typing' ? '700' : '400') + ';">' + esc(hdrSub) + '</div>' +
               '</div>' +
             '</div>' +
             '<div style="display:flex;gap:6px;flex-shrink:0;">' +
-              (telUrl ? '<a href="' + esc(telUrl) + '" class="btn" style="padding:4px 9px;font-size:11px;text-decoration:none;">Llamar</a>' : '') +
-              (waUrl ? '<a href="' + esc(waUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-teal" style="padding:4px 9px;font-size:11px;text-decoration:none;">WhatsApp</a>' : '') +
+              (telUrl ? '<a href="' + esc(telUrl) + '" class="btn" style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;font-size:11px;font-weight:700;text-decoration:none;">' + phoneIconSvg(13) + 'Llamar</a>' : '') +
+              (waUrl ? '<a href="' + esc(waUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;font-size:11px;font-weight:700;text-decoration:none;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;">' + waLogoSvg(14) + 'WhatsApp</a>' : '') +
             '</div>';
         }
 
@@ -5810,15 +6144,37 @@
             ? '<span style="color:#DC2626;font-weight:800;font-size:11px;">&#9658; Saliente</span>'
             : '<span style="color:#1D4ED8;font-weight:800;font-size:11px;">&#9668; Entrante</span>';
           var isVoice = m.messageType === 'voice' && m.audioUrl;
-          var bodyHtml = isVoice
-            ? '<div style="margin-top:5px;"><div style="font-size:11px;font-weight:700;color:#0F766E;margin-bottom:3px;">Nota de voz (' + formatVoiceDurWeb(m.durationSec || 0) + ')</div><audio controls src="' + esc(m.audioUrl) + '" style="width:100%;max-width:340px;height:34px;"></audio></div>'
-            : '<p style="margin-top:4px;color:#0F172A;line-height:1.45;">' + esc(m.body) + '</p>';
+          var bodyHtml = '';
+          if (isVoice) {
+            var rawAudio = String(m.audioUrl || '');
+            var durTxt = formatVoiceDurWeb(m.durationSec || 0);
+            if (rawAudio.indexOf('voice_chunk:') === 0) {
+              var loadedUrl = STATE.loadedVoiceChunks[rawAudio] || '';
+              var isLoading = !!STATE.loadingVoiceChunks[rawAudio];
+              var chunkErr = STATE.voiceChunkErrors[rawAudio] || '';
+              if (loadedUrl) {
+                bodyHtml = '<div style="margin-top:5px;"><div style="font-size:11px;font-weight:700;color:#0F766E;margin-bottom:3px;">Nota de voz (' + durTxt + ')</div><audio controls src="' + esc(loadedUrl) + '" style="width:100%;max-width:340px;height:34px;"></audio></div>';
+              } else {
+                var encRef = encodeURIComponent(rawAudio);
+                bodyHtml = '<div style="margin-top:5px;">' +
+                  '<button type="button" class="btn" onclick="loadWebVoiceChunk(&#39;' + encRef + '&#39;)" ' + (isLoading ? 'disabled' : '') + ' style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;font-size:11px;font-weight:700;">' +
+                    micIconSvg(13) + (isLoading ? 'Cargando nota de voz…' : ('Reproducir nota de voz (' + durTxt + ')')) +
+                  '</button>' +
+                  (chunkErr ? '<div style="font-size:10px;color:#B91C1C;margin-top:3px;">' + esc(chunkErr) + '</div>' : '') +
+                '</div>';
+              }
+            } else {
+              bodyHtml = '<div style="margin-top:5px;"><div style="font-size:11px;font-weight:700;color:#0F766E;margin-bottom:3px;">Nota de voz (' + durTxt + ')</div><audio controls src="' + esc(rawAudio) + '" style="width:100%;max-width:340px;height:34px;"></audio></div>';
+            }
+          } else {
+            bodyHtml = '<p style="margin-top:4px;color:#0F172A;line-height:1.45;">' + esc(m.body) + '</p>';
+          }
           return (
             '<div style="background:' + bgCol + ';border:1px solid #E2E8F0;border-left:4px solid ' + borderCol + ';border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12px;">' +
               '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
                 '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
                   dirTag +
-                  (!outgoing ? icqFlowerSvg('online', 11) : '') +
+                  (!outgoing ? statusDotHtml('online', 8) : '') +
                   '<strong>' + esc(m.senderName) + ' (' + esc(m.senderRole || 'Personal') + ')</strong>' +
                   (isUrg ? '<span style="color:#B91C1C;font-weight:800;font-size:10px;">URGENTE</span>' : '') +
                 '</div>' +
@@ -5849,17 +6205,22 @@
         e.preventDefault();
         getWebIcqAudioCtx();
         var body = document.getElementById('chat-input').value;
-        var urg = document.getElementById('chat-urg').checked ? 'urgent' : 'normal';
+        var urg = STATE.chatUrgent ? 'urgent' : 'normal';
         var data = buildWebChatChannels(STATE.snapshot);
         var active = data.all.find(function (c) { return c.id === STATE.selectedChannel; }) || data.general[0];
         var patLabel = active.kind === 'dm' ? ('Mensaje directo · ' + active.title) : active.title;
+        clearWebChatTyping(true);
         google.script.run.withSuccessHandler(function (snap) {
           STATE.snapshot = snap;
           document.getElementById('chat-input').value = '';
+          STATE.chatUrgent = false;
+          refreshWebUrgentButton();
           playWebIcqSound('outgoing');
           renderChatSidebarOnly();
           renderChatMessagesOnly();
           updateHud();
+        }).withFailureHandler(function () {
+          toast('No se pudo enviar el mensaje.');
         }).sendCaseMessage(STATE.selectedChannel, patLabel, body, urg, 'text', '', 0);
       }
 

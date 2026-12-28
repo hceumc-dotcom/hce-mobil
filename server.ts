@@ -3100,10 +3100,10 @@ async function startServer() {
     { id: 'cor_02', bedCode: 'COR-02', unit: 'COR', fullName: 'Gabriel Suárez', initials: 'G.S.', severity: 'Crítico', ventilated: true, doctorEmails: ['rquintero@hce.com.ve'], doctorNames: ['Dr. Ricardo Quintero'] },
   ];
 
-  const previewPresenceMap = new Map<string, { status: 'online' | 'away' | 'busy' | 'dnd' | 'offline'; lastSeenAt: string }>();
+  const previewPresenceMap = new Map<string, { status: 'online' | 'typing' | 'busy' | 'dnd' | 'offline'; lastSeenAt: string }>();
   previewPresenceMap.set('avargas@hce.com.ve', { status: 'online', lastSeenAt: new Date().toISOString() });
   previewPresenceMap.set('smendoza@hce.com.ve', { status: 'online', lastSeenAt: new Date().toISOString() });
-  previewPresenceMap.set('mflores@hce.com.ve', { status: 'away', lastSeenAt: new Date(Date.now() - 300000).toISOString() });
+  previewPresenceMap.set('mflores@hce.com.ve', { status: 'offline', lastSeenAt: new Date(Date.now() - 300000).toISOString() });
   previewPresenceMap.set('hceumc@gmail.com', { status: 'online', lastSeenAt: new Date().toISOString() });
 
   const previewDutyStaff = [
@@ -3290,19 +3290,28 @@ async function startServer() {
 
     const reqPresence = String(req.query.presenceStatus || '').trim().toLowerCase();
     if (email) {
-      const validP = reqPresence === 'online' || reqPresence === 'busy' || reqPresence === 'dnd' || reqPresence === 'offline';
+      const validP = reqPresence === 'online' || reqPresence === 'typing' || reqPresence === 'busy' || reqPresence === 'dnd' || reqPresence === 'offline';
       const prevP = previewPresenceMap.get(email);
       previewPresenceMap.set(email, {
-        status: validP ? (reqPresence as 'online' | 'busy' | 'dnd' | 'offline') : (prevP?.status && prevP.status !== 'offline' ? prevP.status : 'online'),
+        status: validP ? (reqPresence as 'online' | 'typing' | 'busy' | 'dnd' | 'offline') : (prevP?.status === 'busy' || prevP?.status === 'dnd' ? prevP.status : 'online'),
         lastSeenAt: new Date().toISOString(),
       });
     }
 
     const enrichedDutyStaff = previewDutyStaff.map((d) => {
       const p = previewPresenceMap.get(d.email.toLowerCase());
+      let resolved: 'online' | 'typing' | 'busy' | 'dnd' | 'offline' = 'offline';
+      if (p) {
+        const ageMs = Date.now() - new Date(p.lastSeenAt).getTime();
+        if (p.status === 'offline') resolved = 'offline';
+        else if (p.status === 'typing' && ageMs <= 12000) resolved = 'typing';
+        else if ((p.status === 'busy' || p.status === 'dnd') && ageMs <= 900000) resolved = p.status;
+        else if (ageMs <= 90000) resolved = 'online';
+        else resolved = 'offline';
+      }
       return {
         ...d,
-        onlineStatus: p ? p.status : (d.isOnDutyToday ? 'away' : 'offline'),
+        onlineStatus: resolved,
         lastSeenAt: p ? p.lastSeenAt : '',
       };
     });
@@ -3400,7 +3409,7 @@ async function startServer() {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const email = String(body.email || '').trim().toLowerCase();
     const rawSt = String(body.status || 'online').trim().toLowerCase();
-    const status = (rawSt === 'online' || rawSt === 'busy' || rawSt === 'dnd' || rawSt === 'offline') ? rawSt : 'online';
+    const status = (rawSt === 'online' || rawSt === 'typing' || rawSt === 'busy' || rawSt === 'dnd' || rawSt === 'offline') ? rawSt : 'online';
     if (email) {
       previewPresenceMap.set(email, { status, lastSeenAt: new Date().toISOString() });
     }
@@ -3437,14 +3446,14 @@ async function startServer() {
     res.json({ ok: true, id, isRead: true });
   });
 
-  app.post('/api/launcher/messages/send', express.json({ limit: '120kb' }), (req, res) => {
+  app.post('/api/launcher/messages/send', express.json({ limit: '4mb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unit = normalizeUnitCode(body.unit);
     const channelId = String(body.channelId || 'general').trim().slice(0, 80) || 'general';
     const patientName = String(body.patientName || `Canal General ${unit}`).trim().slice(0, 120);
     const isVoice = String(body.messageType || '').toLowerCase() === 'voice' && Boolean(body.audioUrl);
-    const audioUrl = isVoice ? String(body.audioUrl || '').trim().slice(0, 96000) : '';
-    const durationSec = isVoice ? Math.max(1, Math.min(60, Math.round(Number(body.durationSec) || 1))) : 0;
+    const audioUrl = isVoice ? String(body.audioUrl || '').trim().slice(0, 3000000) : '';
+    const durationSec = isVoice ? Math.max(1, Math.min(300, Math.round(Number(body.durationSec) || 1))) : 0;
     const text = String(body.body || '').trim().slice(0, 1200) || (isVoice ? `Nota de voz (${durationSec} s)` : '');
     const senderName = String(body.senderName || 'Personal Clínico').trim().slice(0, 80);
     const senderRole = String(body.senderRole || 'doctor').trim().slice(0, 32);

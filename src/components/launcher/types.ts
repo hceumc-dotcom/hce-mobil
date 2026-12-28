@@ -17,7 +17,7 @@ export interface LauncherConfig {
   gasApiUrl: string;
 }
 
-export type OnlinePresenceStatus = 'online' | 'away' | 'busy' | 'dnd' | 'offline';
+export type OnlinePresenceStatus = 'online' | 'typing' | 'busy' | 'dnd' | 'offline';
 
 export interface LauncherPatientPreview {
   id: string;

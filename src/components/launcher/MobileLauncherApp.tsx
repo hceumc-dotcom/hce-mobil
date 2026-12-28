@@ -11,7 +11,6 @@ import {
   ExternalLink,
   Home,
   Laptop,
-  MessageCircle,
   MessageSquare,
   Mic,
   Phone,
@@ -57,71 +56,112 @@ import {
   type OnlinePresenceStatus,
 } from './types';
 
-const PRESENCE_STORAGE_KEY = 'hce_icq_presence_v1';
-const VOICE_MAX_SECONDS = 20;
-const VOICE_MAX_DATA_URL_CHARS = 48000;
+const PRESENCE_STORAGE_KEY = 'hce_chat_presence_override_v1';
+const VOICE_MAX_SECONDS = 300;
+const VOICE_MAX_DATA_URL_CHARS = 3000000;
 
 const PRESENCE_META: Record<
   OnlinePresenceStatus,
-  { label: string; color: string; centerColor: string }
+  { label: string; dotClass: string }
 > = {
-  online: { label: 'En línea', color: '#22C55E', centerColor: '#FEF08A' },
-  away: { label: 'Ausente', color: '#F59E0B', centerColor: '#FFFFFF' },
-  busy: { label: 'Ocupado', color: '#EF4444', centerColor: '#FEE2E2' },
-  dnd: { label: 'No molestar', color: '#DC2626', centerColor: '#1E293B' },
-  offline: { label: 'Desconectado', color: '#94A3B8', centerColor: '#E2E8F0' },
+  online: { label: 'En línea', dotClass: 'bg-[#22C55E]' },
+  typing: { label: 'Escribiendo…', dotClass: 'bg-[#0EA5E9] animate-pulse' },
+  busy: { label: 'Ocupado', dotClass: 'bg-[#F59E0B]' },
+  dnd: { label: 'No molestar', dotClass: 'bg-[#DC2626]' },
+  offline: { label: 'Desconectado', dotClass: 'bg-[#94A3B8]' },
 };
 
-function IcqFlowerIcon({
+function StatusDot({
   status = 'offline',
-  className = 'w-4 h-4',
+  className = 'w-2.5 h-2.5',
 }: {
   status?: OnlinePresenceStatus;
   className?: string;
 }) {
   const meta = PRESENCE_META[status] || PRESENCE_META.offline;
   return (
-    <svg
-      viewBox="0 0 24 24"
-      className={`${className} shrink-0`}
+    <span
+      role="img"
       aria-label={meta.label}
-    >
-      <circle cx="12" cy="5.5" r="3.4" fill={meta.color} />
-      <circle cx="17.8" cy="9" r="3.4" fill={meta.color} />
-      <circle cx="17.8" cy="15.2" r="3.4" fill={meta.color} />
-      <circle cx="12" cy="18.6" r="3.4" fill={meta.color} />
-      <circle cx="6.2" cy="15.2" r="3.4" fill={meta.color} />
-      <circle cx="6.2" cy="9" r="3.4" fill={meta.color} />
-      <circle cx="12" cy="12" r="3.3" fill={meta.centerColor} stroke="#0F172A" strokeWidth="0.6" />
+      title={meta.label}
+      className={`inline-block rounded-full shrink-0 ring-2 ring-white/80 ${meta.dotClass} ${className}`}
+    />
+  );
+}
+
+function WhatsAppLogoSvg({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`${className} shrink-0`} aria-hidden="true">
+      <path
+        fill="#25D366"
+        d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.87 9.87 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2Z"
+      />
+      <path
+        fill="#FFFFFF"
+        d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.16-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.39-1.47-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.6.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.07-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.07c.15.2 2.1 3.2 5.08 4.49.71.3 1.26.49 1.69.62.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35Z"
+      />
     </svg>
   );
+}
+
+function slugPart(val: string): string {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 32);
+}
+
+function normalizePersonText(val: string): string {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(dr|dra|lic|enf|mg|esp|prof)\.?/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function isDmChannelId(channelId: string): boolean {
   return channelId.startsWith('dm2__') || channelId.startsWith('dm_');
 }
 
+function parseDm2Participants(channelId: string): [string, string] | null {
+  if (!channelId.startsWith('dm2__')) return null;
+  const parts = channelId.slice(5).split('__');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  return [parts[0], parts[1]];
+}
+
 function isOwnMessage(m: LauncherMessage, myEmail: string, myName: string): boolean {
   const me = String(myEmail || '').trim().toLowerCase();
+  const mePrefix = me.includes('@') ? me.split('@')[0] : me;
   const senderEm = String(m.senderEmail || '').trim().toLowerCase();
+  const senderPrefix = senderEm.includes('@') ? senderEm.split('@')[0] : senderEm;
   if (me && senderEm && me === senderEm) return true;
-  const mn = String(myName || '').trim().toLowerCase();
-  const sn = String(m.senderName || '').trim().toLowerCase();
-  if (mn && sn && mn === sn) return true;
+  if (mePrefix && senderPrefix && slugPart(mePrefix) === slugPart(senderPrefix)) return true;
+
+  const mn = normalizePersonText(myName);
+  const sn = normalizePersonText(m.senderName || '');
+  if (me && sn && slugPart(m.senderName || '') === slugPart(me)) return true;
+  if (mePrefix && sn && slugPart(m.senderName || '') === slugPart(mePrefix)) return true;
+  if (mn && sn && (mn === sn || mn.includes(sn) || sn.includes(mn))) return true;
   return false;
 }
 
-function loadSavedPresence(): OnlinePresenceStatus {
-  if (typeof window === 'undefined') return 'online';
+function loadSavedPresenceOverride(): 'busy' | 'dnd' | null {
+  if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(PRESENCE_STORAGE_KEY);
-    if (raw === 'online' || raw === 'away' || raw === 'busy' || raw === 'dnd' || raw === 'offline') {
-      return raw;
-    }
+    if (raw === 'busy' || raw === 'dnd') return raw;
   } catch {
     // ignore storage errors
   }
-  return 'online';
+  return null;
 }
 
 function formatVoiceDuration(sec: number): string {
@@ -427,21 +467,36 @@ export function MobileLauncherApp({
   const [sendingMsg, setSendingMsg] = useState<boolean>(false);
   const [msgFeedback, setMsgFeedback] = useState<string>('');
 
-  // Presencia estilo ICQ y tonos clásicos
-  const [presenceStatus, setPresenceStatus] = useState<OnlinePresenceStatus>(() => loadSavedPresence());
+  // Presencia automatizada (En línea / Escribiendo / Desconectado) + selección manual solo Ocupado / No molestar
+  const [manualPresence, setManualPresence] = useState<'busy' | 'dnd' | null>(() => loadSavedPresenceOverride());
+  const [isTyping, setIsTyping] = useState<boolean>(false);
+  const [pageVisible, setPageVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? !document.hidden : true
+  );
+  const typingTimerRef = useRef<number | null>(null);
+  const lastTypingPingRef = useRef<number>(0);
+  const presenceStatus: OnlinePresenceStatus = useMemo(() => {
+    if (!pageVisible) return 'offline';
+    if (manualPresence === 'busy' || manualPresence === 'dnd') return manualPresence;
+    if (isTyping) return 'typing';
+    return 'online';
+  }, [pageVisible, manualPresence, isTyping]);
+
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isIcqSoundMuted());
   const prevSeenMessageIdsRef = useRef<Set<string>>(new Set());
   const initializedMessagesRef = useRef<boolean>(false);
   const prevOnlineEmailsRef = useRef<Set<string>>(new Set());
   const initializedPresenceRef = useRef<boolean>(false);
 
-  // Grabación de mensajes de voz (compactados para hoja / puente Apps Script)
+  // Grabación de mensajes de voz (hasta 5 minutos, almacenamiento por fragmentos en servidor)
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
   const [voiceRecTarget, setVoiceRecTarget] = useState<'channel' | 'dm' | null>(null);
   const [voiceElapsedSec, setVoiceElapsedSec] = useState<number>(0);
   const [voiceDraftUrl, setVoiceDraftUrl] = useState<string>('');
   const [voiceDraftDuration, setVoiceDraftDuration] = useState<number>(0);
   const [voiceError, setVoiceError] = useState<string>('');
+  const [loadedVoiceChunks, setLoadedVoiceChunks] = useState<Record<string, string>>({});
+  const [loadingVoiceChunkId, setLoadingVoiceChunkId] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
   const voiceTimerRef = useRef<number | null>(null);
@@ -872,44 +927,134 @@ export function MobileLauncherApp({
     }
   };
 
-  const handleChangePresenceStatus = useCallback(
-    async (nextStatus: OnlinePresenceStatus) => {
-      primeIcqAudio();
-      setPresenceStatus(nextStatus);
-      try {
-        window.localStorage.setItem(PRESENCE_STORAGE_KEY, nextStatus);
-      } catch {
-        // ignore
-      }
-      if (nextStatus === 'online') playIcqSound('online');
+  const sendPresenceHeartbeat = useCallback(
+    async (statusToSend: OnlinePresenceStatus, keepalive = false) => {
+      if (!config.userEmail.trim()) return;
       try {
         const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
         if (useGas) {
           await fetch(config.gasApiUrl, {
             method: 'POST',
+            keepalive,
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify({
               action: 'presence',
               email: config.userEmail,
-              status: nextStatus,
+              status: statusToSend,
             }),
           });
         } else {
           await fetch('/api/launcher/presence', {
             method: 'POST',
+            keepalive,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               email: config.userEmail,
-              status: nextStatus,
+              status: statusToSend,
             }),
           });
         }
-        window.setTimeout(() => fetchSummary(true), 250);
       } catch {
-        // se sincronizará en el próximo polling
+        // se sincroniza en el próximo sondeo
       }
     },
-    [config.gasApiUrl, config.userEmail, fetchSummary]
+    [config.gasApiUrl, config.userEmail]
+  );
+
+  // Automatizar estado En línea / Desconectado según visibilidad y cierre de pantalla
+  useEffect(() => {
+    const onVis = () => {
+      const visible = !document.hidden;
+      setPageVisible(visible);
+      if (!visible) {
+        sendPresenceHeartbeat('offline', true);
+      } else {
+        sendPresenceHeartbeat(manualPresence || 'online');
+      }
+    };
+    const onPageHide = () => {
+      sendPresenceHeartbeat('offline', true);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [manualPresence, sendPresenceHeartbeat]);
+
+  const notifyTypingActivity = useCallback(
+    (textVal: string) => {
+      if (!textVal.trim()) {
+        if (typingTimerRef.current !== null) {
+          window.clearTimeout(typingTimerRef.current);
+          typingTimerRef.current = null;
+        }
+        if (isTyping) {
+          setIsTyping(false);
+          if (!manualPresence) sendPresenceHeartbeat('online');
+        }
+        return;
+      }
+      if (!isTyping) {
+        setIsTyping(true);
+      }
+      const now = Date.now();
+      if (!manualPresence && now - lastTypingPingRef.current > 3500) {
+        lastTypingPingRef.current = now;
+        sendPresenceHeartbeat('typing');
+      }
+      if (typingTimerRef.current !== null) {
+        window.clearTimeout(typingTimerRef.current);
+      }
+      typingTimerRef.current = window.setTimeout(() => {
+        setIsTyping(false);
+        if (!manualPresence) sendPresenceHeartbeat('online');
+      }, 4000);
+    },
+    [isTyping, manualPresence, sendPresenceHeartbeat]
+  );
+
+  const handleToggleManualPresence = useCallback(
+    async (target: 'busy' | 'dnd') => {
+      primeIcqAudio();
+      const next: 'busy' | 'dnd' | null = manualPresence === target ? null : target;
+      setManualPresence(next);
+      try {
+        if (next) window.localStorage.setItem(PRESENCE_STORAGE_KEY, next);
+        else window.localStorage.removeItem(PRESENCE_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      const effective: OnlinePresenceStatus = next || (isTyping ? 'typing' : 'online');
+      await sendPresenceHeartbeat(effective);
+      window.setTimeout(() => fetchSummary(true), 250);
+    },
+    [manualPresence, isTyping, sendPresenceHeartbeat, fetchSummary]
+  );
+
+  const handleLoadVoiceChunk = useCallback(
+    async (chunkRef: string) => {
+      if (!chunkRef || !chunkRef.startsWith('voice_chunk:')) return;
+      if (loadedVoiceChunks[chunkRef]) return;
+      setLoadingVoiceChunkId(chunkRef);
+      try {
+        const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+        if (useGas) {
+          const qs = new URLSearchParams({ action: 'getVoiceAudio', id: chunkRef });
+          const res = await fetch(`${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`);
+          const data = await parseSafeJsonResponse<{ ok: boolean; audioUrl?: string }>(res, true);
+          if (data.ok && data.audioUrl) {
+            setLoadedVoiceChunks((prev) => ({ ...prev, [chunkRef]: data.audioUrl || '' }));
+          }
+        }
+      } catch {
+        // silencioso
+      } finally {
+        setLoadingVoiceChunkId(null);
+      }
+    },
+    [config.gasApiUrl, loadedVoiceChunks]
   );
 
   const handleToggleSoundMuted = useCallback(() => {
@@ -967,6 +1112,7 @@ export function MobileLauncherApp({
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'No se pudo enviar el mensaje.');
       }
+      setIsTyping(false);
       playIcqSound('outgoing');
       await fetchSummary(true);
     },
@@ -1046,8 +1192,8 @@ export function MobileLauncherApp({
         ];
         const mimeType = candidates.find((c) => MediaRecorder.isTypeSupported(c)) || '';
         const options: MediaRecorderOptions = mimeType
-          ? { mimeType, audioBitsPerSecond: 14000 }
-          : { audioBitsPerSecond: 14000 };
+          ? { mimeType, audioBitsPerSecond: 12000 }
+          : { audioBitsPerSecond: 12000 };
         const recorder = new MediaRecorder(stream, options);
         mediaRecorderRef.current = recorder;
         voiceChunksRef.current = [];
@@ -1075,9 +1221,7 @@ export function MobileLauncherApp({
               return;
             }
             if (dataUrl.length > VOICE_MAX_DATA_URL_CHARS) {
-              setVoiceError(
-                'El audio supera el límite compacto de sincronización (48 KB). Graba una nota más breve (5–15 s).'
-              );
+              setVoiceError('El audio supera el tamaño máximo permitido (3 MB).');
               return;
             }
             setVoiceDraftUrl(dataUrl);
@@ -1086,7 +1230,7 @@ export function MobileLauncherApp({
           reader.readAsDataURL(blob);
         };
 
-        recorder.start(250);
+        recorder.start(500);
         setVoiceRecTarget(target);
         setVoiceElapsedSec(0);
         setIsRecordingVoice(true);
@@ -1106,12 +1250,16 @@ export function MobileLauncherApp({
     [releaseVoiceStream, stopVoiceRecording]
   );
 
-  // Directorio unificado de personal (guardia de hoy + equipo registrado) con estado online ICQ
+  // Directorio unificado de personal (guardia de hoy + equipo registrado) con estado de presencia
   const allTeamContacts = useMemo(() => {
     const map = new Map<string, DutyStaffMember>();
     const combined = [...(summary?.dutyStaff || []), ...(summary?.staffContacts || [])];
+    const myEmailLower = String(config.userEmail || '').trim().toLowerCase();
     for (const member of combined) {
       if (!member) continue;
+      const memberEmailLower = String(member.email || '').trim().toLowerCase();
+      // Excluir al propio usuario de la lista de destinatarios
+      if (myEmailLower && memberEmailLower && memberEmailLower === myEmailLower) continue;
       const key = String(member.email || member.name || member.id).trim().toLowerCase();
       if (!key) continue;
       const prev = map.get(key);
@@ -1124,16 +1272,18 @@ export function MobileLauncherApp({
           email: prev.email || member.email || '',
           isOnDutyToday: prev.isOnDutyToday || member.isOnDutyToday,
           onlineStatus:
-            prev.onlineStatus === 'online' || member.onlineStatus === 'online'
+            prev.onlineStatus === 'typing' || member.onlineStatus === 'typing'
+              ? 'typing'
+              : prev.onlineStatus === 'online' || member.onlineStatus === 'online'
               ? 'online'
               : prev.onlineStatus || member.onlineStatus || 'offline',
         });
       }
     }
     return Array.from(map.values());
-  }, [summary]);
+  }, [summary, config.userEmail]);
 
-  // Lista de canales activos: Chat General + 1 chat ESTRICTO por cama ocupada + Directos (dm2__ / dm_)
+  // Lista de canales activos: General + 1 chat ESTRICTO por cama + solo Directos del usuario actual (mostrando DESTINATARIO)
   const chatChannels = useMemo(() => {
     const rawPatients = summary?.patientsPreview || [];
     const unit = String(summary?.unit || config.unitCode || 'UTI').toUpperCase();
@@ -1147,6 +1297,12 @@ export function MobileLauncherApp({
     });
     const msgs = summary?.messages || [];
     const myEmailLower = String(config.userEmail || '').trim().toLowerCase();
+    const mySlug = slugPart(myEmailLower);
+    const myNameDisplay =
+      config.userName && !isEmailPrefixName(config.userName, config.userEmail)
+        ? config.userName
+        : summary?.resolvedName || '';
+
     const list: Array<{
       id: string;
       kind: 'general' | 'patient' | 'dm';
@@ -1178,40 +1334,74 @@ export function MobileLauncherApp({
       });
     });
 
-    const resolveDmContact = (chId: string, sampleMsg?: LauncherMessage) => {
-      for (const c of allTeamContacts) {
-        const symId = makeDmChannelId(myEmailLower, c);
-        if (symId === chId) return c;
-        const legacy = `dm_${(c.email || c.name || c.id || '').toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 60)}`;
-        if (legacy === chId) return c;
+    const belongsToCurrentUser = (chId: string, chMsgs: LauncherMessage[]): boolean => {
+      const pair = parseDm2Participants(chId);
+      if (pair) {
+        if (!mySlug) return false;
+        return pair[0] === mySlug || pair[1] === mySlug;
       }
-      if (sampleMsg && sampleMsg.senderEmail && sampleMsg.senderEmail.toLowerCase() !== myEmailLower) {
-        return allTeamContacts.find(
-          (c) => c.email && c.email.toLowerCase() === sampleMsg.senderEmail?.toLowerCase()
-        );
-      }
-      return undefined;
+      // Legacy dm_<destinatario>: solo mostrar si el usuario envió algún mensaje allí o si su slug coincide
+      if (mySlug && chId === `dm_${mySlug}`) return true;
+      return chMsgs.some((m) => isOwnMessage(m, myEmailLower, myNameDisplay));
     };
 
-    const seenDm = new Set<string>();
-    msgs.forEach((m) => {
-      if (m.channelId && isDmChannelId(m.channelId) && !seenDm.has(m.channelId)) {
-        seenDm.add(m.channelId);
-        const contact = resolveDmContact(m.channelId, m);
-        const rawLabel = (m.patientName || '')
-          .replace(/^Mensaje directo\s*·\s*/i, '')
-          .trim();
-        const cleanTitle = contact?.name || rawLabel || m.senderName || 'Mensaje directo';
-        list.push({
-          id: m.channelId,
-          kind: 'dm',
-          title: cleanTitle,
-          subtitle: contact?.role || 'Mensaje directo',
-          count: msgs.filter((x) => x.channelId === m.channelId).length,
-          phone: contact?.phone || '',
-          onlineStatus: contact?.onlineStatus || 'offline',
-        });
+    const resolveDmRecipient = (chId: string, chMsgs: LauncherMessage[]) => {
+      const pair = parseDm2Participants(chId);
+      const otherSlug = pair
+        ? pair[0] === mySlug
+          ? pair[1]
+          : pair[0]
+        : chId.replace(/^dm_/, '');
+
+      const matchedContact = allTeamContacts.find((c) => {
+        const cSlug = slugPart(c.email || c.name || c.id || '');
+        return cSlug && otherSlug && cSlug === otherSlug;
+      });
+      if (matchedContact) {
+        return { contact: matchedContact, title: matchedContact.name };
       }
+
+      // Buscar primero en patientName de mensajes propios (porque guarda el DESTINATARIO)
+      const ownMsg = chMsgs.find((m) => isOwnMessage(m, myEmailLower, myNameDisplay));
+      if (ownMsg && ownMsg.patientName) {
+        const cleaned = ownMsg.patientName.replace(/^Mensaje directo\s*·\s*/i, '').trim();
+        if (cleaned && normalizePersonText(cleaned) !== normalizePersonText(myNameDisplay)) {
+          return { contact: undefined, title: cleaned };
+        }
+      }
+
+      // Si todos son entrantes, el remitente es la otra persona (destinatario del hilo para mí)
+      const otherMsg = chMsgs.find((m) => !isOwnMessage(m, myEmailLower, myNameDisplay));
+      if (otherMsg && otherMsg.senderName) {
+        return { contact: undefined, title: otherMsg.senderName };
+      }
+
+      return { contact: undefined, title: otherSlug.replace(/_/g, ' ') || 'Mensaje directo' };
+    };
+
+    const dmGroups = new Map<string, LauncherMessage[]>();
+    msgs.forEach((m) => {
+      if (m.channelId && isDmChannelId(m.channelId)) {
+        const arr = dmGroups.get(m.channelId) || [];
+        arr.push(m);
+        dmGroups.set(m.channelId, arr);
+      }
+    });
+
+    const seenDm = new Set<string>();
+    dmGroups.forEach((chMsgs, chId) => {
+      if (!belongsToCurrentUser(chId, chMsgs)) return;
+      seenDm.add(chId);
+      const { contact, title } = resolveDmRecipient(chId, chMsgs);
+      list.push({
+        id: chId,
+        kind: 'dm',
+        title,
+        subtitle: contact?.role || 'Mensaje directo',
+        count: chMsgs.length,
+        phone: contact?.phone || '',
+        onlineStatus: contact?.onlineStatus || 'offline',
+      });
     });
 
     if (selectedStaffForDm) {
@@ -1231,7 +1421,7 @@ export function MobileLauncherApp({
     }
 
     return list;
-  }, [summary, config.unitCode, config.userEmail, selectedStaffForDm, allTeamContacts]);
+  }, [summary, config.unitCode, config.userEmail, config.userName, selectedStaffForDm, allTeamContacts]);
 
   // Si un paciente egresa, volver automáticamente al Chat General
   useEffect(() => {
@@ -1698,10 +1888,10 @@ export function MobileLauncherApp({
                                     : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900'
                                 }`}
                               >
-                                <div className="min-w-0 flex items-start gap-2">
-                                  <IcqFlowerIcon
-                                    status={member.onlineStatus || (member.isOnDutyToday ? 'away' : 'offline')}
-                                    className="w-4 h-4 mt-0.5"
+                                <div className="min-w-0 flex items-center gap-2">
+                                  <StatusDot
+                                    status={member.onlineStatus || 'offline'}
+                                    className="w-2.5 h-2.5"
                                   />
                                   <div className="min-w-0">
                                     <div className="text-xs font-bold truncate">{member.name}</div>
@@ -1757,9 +1947,9 @@ export function MobileLauncherApp({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-bold text-[#0B2D52] truncate flex items-center gap-1.5">
-                              <IcqFlowerIcon
+                              <StatusDot
                                 status={selectedStaffForDm.onlineStatus || 'offline'}
-                                className="w-3.5 h-3.5"
+                                className="w-2.5 h-2.5"
                               />
                               <span className="truncate">{selectedStaffForDm.name}</span>
                             </span>
@@ -1790,7 +1980,7 @@ export function MobileLauncherApp({
                                   rel="noopener noreferrer"
                                   className="min-h-[38px] px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center justify-center gap-1.5"
                                 >
-                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <WhatsAppLogoSvg className="w-4 h-4" />
                                   <span>WhatsApp</span>
                                 </a>
                               )}
@@ -1801,7 +1991,10 @@ export function MobileLauncherApp({
                             rows={2}
                             maxLength={600}
                             value={dmDraft}
-                            onChange={(e) => setDmDraft(e.target.value)}
+                            onChange={(e) => {
+                              setDmDraft(e.target.value);
+                              notifyTypingActivity(e.target.value);
+                            }}
                             placeholder={`Escribe para ${selectedStaffForDm.name}...`}
                             className="w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                           />
@@ -1862,25 +2055,27 @@ export function MobileLauncherApp({
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
+                              aria-pressed={dmPriority === 'urgent'}
                               onClick={() =>
                                 setDmPriority((prev) => (prev === 'normal' ? 'urgent' : 'normal'))
                               }
-                              className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border ${
+                              className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 transition-colors ${
                                 dmPriority === 'urgent'
                                   ? 'bg-[#DC2626] text-white border-[#DC2626]'
-                                  : 'bg-slate-50 text-slate-700 border-slate-200'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
-                              {dmPriority === 'urgent' ? 'Urgente' : 'Normal'}
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Urgente</span>
                             </button>
                             <button
                               type="button"
                               disabled={isRecordingVoice}
                               onClick={() => startVoiceRecording('dm')}
-                              aria-label="Grabar mensaje de voz"
-                              className="min-h-[38px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] border border-slate-200 flex items-center justify-center"
+                              className="min-h-[38px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] border border-slate-200 text-[11px] font-bold flex items-center gap-1"
                             >
-                              <Mic className="w-4 h-4" />
+                              <Mic className="w-3.5 h-3.5" />
+                              <span>Voz</span>
                             </button>
                             <button
                               type="submit"
@@ -2080,9 +2275,9 @@ export function MobileLauncherApp({
                               target="_blank"
                               rel="noopener noreferrer"
                               aria-label={`WhatsApp contacto de ${p.fullName}`}
-                              className="min-h-[36px] min-w-[36px] rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 flex items-center justify-center"
+                              className="min-h-[36px] min-w-[36px] rounded-xl bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center"
                             >
-                              <MessageCircle className="w-4 h-4" />
+                              <WhatsAppLogoSvg className="w-4 h-4" />
                             </a>
                           )}
                           <button
@@ -2241,41 +2436,57 @@ export function MobileLauncherApp({
           </div>
         )}
 
-        {/* MENSAJERÍA CLÍNICA ESTILO ICQ: TEXTO, VOZ, LLAMADA, WHATSAPP Y SINCRONÍA MÓVIL↔WEB */}
+        {/* MENSAJERÍA CLÍNICA: TEXTO, VOZ (5 MIN), LLAMADA, WHATSAPP Y SINCRONÍA MÓVIL↔WEB */}
         {section === 'messages' && (
           <div className="space-y-4">
-            {/* Barra clásica de presencia ICQ + sonido */}
+            {/* Barra de presencia automatizada (En línea / Escribiendo / Desconectado) + selección manual solo Ocupado / No molestar */}
             <div className="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <IcqFlowerIcon status={presenceStatus} className="w-5 h-5" />
-                <label htmlFor="icq-presence-select" className="text-xs font-bold text-slate-700 shrink-0">
-                  Estado:
-                </label>
-                <select
-                  id="icq-presence-select"
-                  value={presenceStatus}
-                  onChange={(e) => handleChangePresenceStatus(e.target.value as OnlinePresenceStatus)}
-                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div className="flex items-center gap-2 mr-1">
+                  <StatusDot status={presenceStatus} className="w-3 h-3" />
+                  <span className="text-xs font-bold text-slate-800">
+                    {PRESENCE_META[presenceStatus].label}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-pressed={manualPresence === 'busy'}
+                  onClick={() => handleToggleManualPresence('busy')}
+                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                    manualPresence === 'busy'
+                      ? 'bg-[#F59E0B] border-[#D97706] text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
                 >
-                  <option value="online">En línea</option>
-                  <option value="away">Ausente</option>
-                  <option value="busy">Ocupado</option>
-                  <option value="dnd">No molestar</option>
-                  <option value="offline">Invisible / Desconectado</option>
-                </select>
+                  <span className="w-2 h-2 rounded-full bg-current" />
+                  <span>Ocupado</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={manualPresence === 'dnd'}
+                  onClick={() => handleToggleManualPresence('dnd')}
+                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                    manualPresence === 'dnd'
+                      ? 'bg-[#DC2626] border-[#B91C1C] text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="w-2 h-2 rounded-full bg-current" />
+                  <span>No molestar</span>
+                </button>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handleToggleSoundMuted}
-                  className={`min-h-[36px] px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
                     soundMuted
                       ? 'bg-slate-100 border-slate-200 text-slate-500'
                       : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   }`}
                 >
                   {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                  <span>{soundMuted ? 'Tonos silenciados' : 'Tonos ICQ activos'}</span>
+                  <span>{soundMuted ? 'Tonos silenciados' : 'Tonos activos'}</span>
                 </button>
               </div>
             </div>
@@ -2352,7 +2563,7 @@ export function MobileLauncherApp({
                           }`}
                         >
                           {ch.kind === 'dm' && (
-                            <IcqFlowerIcon status={ch.onlineStatus || 'offline'} className="w-3.5 h-3.5" />
+                            <StatusDot status={ch.onlineStatus || 'offline'} className="w-2.5 h-2.5" />
                           )}
                           <div className="min-w-0">
                             <div className="text-xs font-bold leading-tight truncate max-w-[200px]">
@@ -2388,7 +2599,7 @@ export function MobileLauncherApp({
                     })}
                   </div>
 
-                  {/* Personal del equipo con flor ICQ para abrir chat directo o llamar/WhatsApp */}
+                  {/* Personal del equipo con viñeta circular de estado e íconos sin texto para teléfono y WhatsApp */}
                   {allTeamContacts.length > 0 && (
                     <div className="border-t border-slate-100 pt-3 space-y-2">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -2416,19 +2627,20 @@ export function MobileLauncherApp({
                                 }}
                                 className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 hover:text-[#0B2D52] pr-1"
                               >
-                                <IcqFlowerIcon
+                                <StatusDot
                                   status={member.onlineStatus || 'offline'}
-                                  className="w-3.5 h-3.5"
+                                  className="w-2.5 h-2.5"
                                 />
                                 <span className="truncate max-w-[140px]">{member.name}</span>
                               </button>
                               {memberTel && (
                                 <a
                                   href={memberTel}
+                                  title={`Llamar a ${member.name}`}
                                   aria-label={`Llamar a ${member.name}`}
-                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-[#0B2D52] flex items-center justify-center"
+                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[#0B2D52] flex items-center justify-center"
                                 >
-                                  <Phone className="w-3 h-3" />
+                                  <Phone className="w-3.5 h-3.5" />
                                 </a>
                               )}
                               {memberWa && (
@@ -2436,10 +2648,11 @@ export function MobileLauncherApp({
                                   href={memberWa}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  title={`WhatsApp a ${member.name}`}
                                   aria-label={`WhatsApp a ${member.name}`}
-                                  className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center"
+                                  className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center"
                                 >
-                                  <MessageCircle className="w-3 h-3" />
+                                  <WhatsAppLogoSvg className="w-4 h-4" />
                                 </a>
                               )}
                             </div>
@@ -2450,14 +2663,14 @@ export function MobileLauncherApp({
                   )}
                 </div>
 
-                {/* Conversación del canal seleccionado con estilo clásico ICQ (◄ entrante / ► saliente) */}
+                {/* Conversación del canal seleccionado (◄ entrante / ► saliente) */}
                 <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
                   <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
-                    <div className="min-w-0 flex items-center gap-2">
+                    <div className="min-w-0 flex items-center gap-2.5">
                       {activeChatObj.kind === 'dm' && (
-                        <IcqFlowerIcon
+                        <StatusDot
                           status={activeChatObj.onlineStatus || 'offline'}
-                          className="w-4 h-4"
+                          className="w-3 h-3"
                         />
                       )}
                       <div className="min-w-0">
@@ -2469,6 +2682,8 @@ export function MobileLauncherApp({
                         <div className="text-[11px] text-slate-500">
                           {activeChatObj.kind === 'patient'
                             ? 'Historial clínico de este paciente mientras permanece en la unidad'
+                            : activeChatObj.kind === 'dm'
+                            ? PRESENCE_META[activeChatObj.onlineStatus || 'offline'].label
                             : activeChatObj.subtitle}
                         </div>
                       </div>
@@ -2481,7 +2696,7 @@ export function MobileLauncherApp({
                             className="min-h-[36px] px-3 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0B2D52] text-xs font-bold flex items-center gap-1.5"
                           >
                             <Phone className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Llamar</span>
+                            <span>Llamar</span>
                           </a>
                           <a
                             href={buildWhatsAppHref(
@@ -2492,8 +2707,8 @@ export function MobileLauncherApp({
                             rel="noopener noreferrer"
                             className="min-h-[36px] px-3 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5"
                           >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">WhatsApp</span>
+                            <WhatsAppLogoSvg className="w-4 h-4" />
+                            <span>WhatsApp</span>
                           </a>
                         </>
                       )}
@@ -2526,7 +2741,7 @@ export function MobileLauncherApp({
                                   {outgoing ? '► Saliente' : '◄ Entrante'}
                                 </span>
                                 {!outgoing && (
-                                  <IcqFlowerIcon status="online" className="w-3 h-3" />
+                                  <StatusDot status="online" className="w-2 h-2" />
                                 )}
                                 <span className="text-xs font-bold text-slate-900">
                                   {m.senderName}
@@ -2551,17 +2766,33 @@ export function MobileLauncherApp({
                                 </button>
                               )}
                             </div>
-                            {isVoice ? (
-                              <div className="space-y-1.5 max-w-sm">
-                                <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                                  <Mic className="w-3.5 h-3.5 text-[#0D9488]" />
-                                  <span>
-                                    Nota de voz ({formatVoiceDuration(m.durationSec || 0)})
-                                  </span>
+                            {isVoice ? (() => {
+                              const rawUrl = String(m.audioUrl || '');
+                              const isChunk = rawUrl.startsWith('voice_chunk:');
+                              const playableUrl = isChunk ? loadedVoiceChunks[rawUrl] || '' : rawUrl;
+                              return (
+                                <div className="space-y-1.5 max-w-sm">
+                                  <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                                    <Mic className="w-3.5 h-3.5 text-[#0D9488]" />
+                                    <span>
+                                      Nota de voz ({formatVoiceDuration(m.durationSec || 0)})
+                                    </span>
+                                  </div>
+                                  {playableUrl ? (
+                                    <audio controls src={playableUrl} className="w-full h-9" />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={loadingVoiceChunkId === rawUrl}
+                                      onClick={() => handleLoadVoiceChunk(rawUrl)}
+                                      className="min-h-[36px] px-3 rounded-lg bg-white border border-slate-300 text-xs font-bold text-[#0B2D52] hover:bg-slate-50"
+                                    >
+                                      {loadingVoiceChunkId === rawUrl ? 'Cargando audio...' : 'Reproducir nota de voz'}
+                                    </button>
+                                  )}
                                 </div>
-                                <audio controls src={m.audioUrl} className="w-full h-9" />
-                              </div>
-                            ) : (
+                              );
+                            })() : (
                               <p className="text-sm text-slate-800 leading-relaxed">{m.body}</p>
                             )}
                           </li>
@@ -2598,12 +2829,15 @@ export function MobileLauncherApp({
                   rows={4}
                   maxLength={600}
                   value={draftMsg}
-                  onChange={(e) => setDraftMsg(e.target.value)}
+                  onChange={(e) => {
+                    setDraftMsg(e.target.value);
+                    notifyTypingActivity(e.target.value);
+                  }}
                   placeholder="Escribe una novedad clínica o indicación breve..."
                   className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                 />
 
-                {/* Grabadora de nota de voz */}
+                {/* Grabadora de nota de voz (hasta 5 min) */}
                 {isRecordingVoice && voiceRecTarget === 'channel' ? (
                   <div className="rounded-xl bg-red-50 border border-red-200 p-3 flex items-center justify-between gap-2">
                     <div className="text-xs font-bold text-red-700 tabular-nums">
@@ -2636,9 +2870,10 @@ export function MobileLauncherApp({
                         type="button"
                         disabled={sendingMsg}
                         onClick={() => handleSendVoiceMessage('channel')}
-                        className="flex-1 min-h-[40px] rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold"
+                        className="flex-1 min-h-[40px] rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold flex items-center justify-center gap-1.5"
                       >
-                        Enviar nota de voz ({formatVoiceDuration(voiceDraftDuration)})
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Enviar voz ({formatVoiceDuration(voiceDraftDuration)})</span>
                       </button>
                       <button
                         type="button"
@@ -2649,17 +2884,7 @@ export function MobileLauncherApp({
                       </button>
                     </div>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isRecordingVoice}
-                    onClick={() => startVoiceRecording('channel')}
-                    className="min-h-[44px] w-full rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-[#0B2D52] text-xs font-bold flex items-center justify-center gap-2"
-                  >
-                    <Mic className="w-4 h-4" />
-                    <span>Grabar mensaje de voz (máx. {VOICE_MAX_SECONDS}s)</span>
-                  </button>
-                )}
+                ) : null}
 
                 {voiceError && voiceRecTarget === 'channel' && (
                   <p className="text-xs font-semibold text-red-700">{voiceError}</p>
@@ -2668,25 +2893,27 @@ export function MobileLauncherApp({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setDraftPriority('normal')}
-                    className={`min-h-[44px] rounded-xl text-xs font-bold border ${
-                      draftPriority === 'normal'
-                        ? 'bg-[#0B2D52] text-white border-[#0B2D52]'
-                        : 'bg-slate-50 text-slate-700 border-slate-200'
+                    aria-pressed={draftPriority === 'urgent'}
+                    onClick={() =>
+                      setDraftPriority((prev) => (prev === 'normal' ? 'urgent' : 'normal'))
+                    }
+                    className={`min-h-[44px] rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors ${
+                      draftPriority === 'urgent'
+                        ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    Normal
+                    <AlertTriangle className="w-4 h-4" />
+                    <span>Urgente</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDraftPriority('urgent')}
-                    className={`min-h-[44px] rounded-xl text-xs font-bold border ${
-                      draftPriority === 'urgent'
-                        ? 'bg-[#DC2626] text-white border-[#DC2626]'
-                        : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}
+                    disabled={isRecordingVoice}
+                    onClick={() => startVoiceRecording('channel')}
+                    className="min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-[#0B2D52] text-xs font-bold flex items-center justify-center gap-1.5"
                   >
-                    Urgente
+                    <Mic className="w-4 h-4" />
+                    <span>Voz</span>
                   </button>
                 </div>
                 <button
@@ -2695,7 +2922,7 @@ export function MobileLauncherApp({
                   className="min-h-[48px] w-full rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
                 >
                   <Send className="w-4 h-4" />
-                  <span>{sendingMsg ? 'Enviando...' : 'Enviar mensaje'}</span>
+                  <span>{sendingMsg ? 'Enviando...' : 'Enviar'}</span>
                 </button>
                 {msgFeedback && (
                   <p className="text-xs font-medium text-slate-600">{msgFeedback}</p>

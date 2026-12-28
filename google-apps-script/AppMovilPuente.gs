@@ -493,9 +493,8 @@ function touchPresenceBridge_(email, explicitStatus) {
   if (!cleanEmail) return {};
   const map = getPresenceMapBridge_();
   const prev = map[cleanEmail] && typeof map[cleanEmail] === 'object' ? map[cleanEmail] : {};
-  const validExplicit = explicitStatus === 'online' || explicitStatus === 'busy' || explicitStatus === 'dnd' || explicitStatus === 'offline';
-  let nextStatus = validExplicit ? explicitStatus : (prev.status && prev.status !== 'offline' ? prev.status : 'online');
-  if (!validExplicit && prev.status === 'dnd') nextStatus = 'dnd';
+  const validExplicit = explicitStatus === 'online' || explicitStatus === 'typing' || explicitStatus === 'busy' || explicitStatus === 'dnd' || explicitStatus === 'offline';
+  let nextStatus = validExplicit ? explicitStatus : (prev.status === 'busy' || prev.status === 'dnd' ? prev.status : 'online');
   map[cleanEmail] = { email: cleanEmail, status: nextStatus, lastSeenAt: new Date().toISOString() };
   const cutoff = Date.now() - 48 * 3600 * 1000;
   Object.keys(map).forEach(function (k) {
@@ -514,26 +513,64 @@ function touchPresenceBridge_(email, explicitStatus) {
   return map;
 }
 
-function resolveOnlineStateBridge_(email, presenceMap, isOnDuty) {
+function resolveOnlineStateBridge_(email, presenceMap) {
   const cleanEmail = extractEmailBridge_(email);
   const entry = cleanEmail && presenceMap ? presenceMap[cleanEmail] : null;
-  if (!entry || !entry.lastSeenAt) {
-    return { onlineStatus: isOnDuty ? 'away' : 'offline', lastSeenAt: '' };
-  }
-  if (entry.status === 'offline') {
-    return { onlineStatus: 'offline', lastSeenAt: String(entry.lastSeenAt) };
+  if (!entry || !entry.lastSeenAt || entry.status === 'offline') {
+    return { onlineStatus: 'offline', lastSeenAt: entry && entry.lastSeenAt ? String(entry.lastSeenAt) : '' };
   }
   const ageMs = Date.now() - new Date(entry.lastSeenAt).getTime();
-  if (ageMs <= 120000) {
-    return {
-      onlineStatus: entry.status === 'dnd' ? 'dnd' : (entry.status === 'busy' ? 'busy' : 'online'),
-      lastSeenAt: String(entry.lastSeenAt),
-    };
+  if (entry.status === 'typing' && ageMs <= 12000) {
+    return { onlineStatus: 'typing', lastSeenAt: String(entry.lastSeenAt) };
   }
-  if (ageMs <= 900000 || isOnDuty) {
-    return { onlineStatus: 'away', lastSeenAt: String(entry.lastSeenAt) };
+  if ((entry.status === 'busy' || entry.status === 'dnd') && ageMs <= 900000) {
+    return { onlineStatus: entry.status, lastSeenAt: String(entry.lastSeenAt) };
+  }
+  if (ageMs <= 90000) {
+    return { onlineStatus: 'online', lastSeenAt: String(entry.lastSeenAt) };
   }
   return { onlineStatus: 'offline', lastSeenAt: String(entry.lastSeenAt) };
+}
+
+function saveVoiceChunkBridge_(ss, rawAudioUrl) {
+  const clean = String(rawAudioUrl || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 45000) return clean;
+  const limited = clean.slice(0, 3200000);
+  const chunkSize = 44000;
+  const chunkId = 'vc_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+  let sheet = ss.getSheetByName('Voice_Chunks');
+  if (!sheet) {
+    sheet = ss.insertSheet('Voice_Chunks');
+    sheet.appendRow(['chunkId', 'seq', 'data', 'createdAt']);
+  }
+  const nowIso = new Date().toISOString();
+  const rows = [];
+  for (let i = 0, seq = 0; i < limited.length; i += chunkSize, seq++) {
+    rows.push([chunkId, seq, limited.slice(i, i + chunkSize), nowIso]);
+  }
+  if (rows.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
+  }
+  return 'voice_chunk:' + chunkId;
+}
+
+function loadVoiceChunkBridge_(ss, chunkRef) {
+  const ref = String(chunkRef || '').trim();
+  if (!ref) return '';
+  if (ref.indexOf('voice_chunk:') !== 0) return ref;
+  const chunkId = ref.slice('voice_chunk:'.length).trim();
+  const sheet = ss.getSheetByName('Voice_Chunks');
+  if (!sheet || sheet.getLastRow() < 2) return '';
+  const vals = sheet.getDataRange().getValues();
+  const parts = [];
+  for (let r = 1; r < vals.length; r++) {
+    if (String(vals[r][0] || '').trim() === chunkId) {
+      parts.push({ seq: Number(vals[r][1] || 0), data: String(vals[r][2] || '') });
+    }
+  }
+  parts.sort(function (a, b) { return a.seq - b.seq; });
+  return parts.map(function (p) { return p.data; }).join('');
 }
 
 function buildLauncherSummaryBridge_(params) {
@@ -915,6 +952,12 @@ function doGet(e) {
       }
       return jsonOut_({ ok: true, authorized: true, pending: getPendingApprovalsForEmail_(ss, staff.email) });
     }
+    if (action === 'getVoiceAudio') {
+      const ss = getBridgeSpreadsheet_();
+      const ref = String(params.id || '').trim();
+      const audioUrl = loadVoiceChunkBridge_(ss, ref);
+      return jsonOut_({ ok: Boolean(audioUrl), audioUrl: audioUrl });
+    }
     if (action === 'ping') {
       return jsonOut_({ ok: true, service: 'HCE AppMovilPuente', serverTime: new Date().toISOString() });
     }
@@ -974,8 +1017,8 @@ function doPost(e) {
 
     if (action === 'sendMessage') {
       const isVoice = String(body.messageType || '').toLowerCase() === 'voice' && Boolean(body.audioUrl);
-      const audioUrl = isVoice ? String(body.audioUrl || '').trim().slice(0, 48000) : '';
-      const durationSec = isVoice ? Math.max(1, Math.min(60, Math.round(Number(body.durationSec) || 1))) : 0;
+      const audioUrl = isVoice ? saveVoiceChunkBridge_(ss, body.audioUrl) : '';
+      const durationSec = isVoice ? Math.max(1, Math.min(300, Math.round(Number(body.durationSec) || 1))) : 0;
       const text = String(body.body || '').trim().slice(0, 2000) || (isVoice ? ('Nota de voz (' + durationSec + ' s)') : '');
       if (!text && !audioUrl) return jsonOut_({ ok: false, error: 'Escribe un mensaje o graba una nota de voz antes de enviar.' });
       const priority = String(body.priority || 'normal') === 'urgent' ? 'urgent' : 'normal';

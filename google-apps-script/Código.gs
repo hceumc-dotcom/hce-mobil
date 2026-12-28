@@ -2393,9 +2393,8 @@ function touchUserPresence_(email, explicitStatus) {
   const map = getPresenceMap_();
   const prev = map[cleanEmail] && typeof map[cleanEmail] === 'object' ? map[cleanEmail] : {};
   const nowIso = new Date().toISOString();
-  const validExplicit = explicitStatus === 'online' || explicitStatus === 'busy' || explicitStatus === 'dnd' || explicitStatus === 'offline';
-  let nextStatus = validExplicit ? explicitStatus : (prev.status && prev.status !== 'offline' ? prev.status : 'online');
-  if (!validExplicit && prev.status === 'dnd') nextStatus = 'dnd';
+  const validExplicit = explicitStatus === 'online' || explicitStatus === 'typing' || explicitStatus === 'busy' || explicitStatus === 'dnd' || explicitStatus === 'offline';
+  let nextStatus = validExplicit ? explicitStatus : (prev.status === 'busy' || prev.status === 'dnd' ? prev.status : 'online');
   map[cleanEmail] = {
     email: cleanEmail,
     status: nextStatus,
@@ -2420,27 +2419,24 @@ function touchUserPresence_(email, explicitStatus) {
   return map;
 }
 
-function resolveOnlineStateFromPresence_(email, presenceMap, isOnDuty) {
+function resolveOnlineStateFromPresence_(email, presenceMap) {
   const cleanEmail = extractCleanEmail_(email);
   const entry = cleanEmail && presenceMap ? presenceMap[cleanEmail] : null;
-  if (!entry || !entry.lastSeenAt) {
+  if (!entry || !entry.lastSeenAt || entry.status === 'offline') {
     return {
-      onlineStatus: isOnDuty ? 'away' : 'offline',
-      lastSeenAt: '',
+      onlineStatus: 'offline',
+      lastSeenAt: entry && entry.lastSeenAt ? String(entry.lastSeenAt) : '',
     };
-  }
-  if (entry.status === 'offline') {
-    return { onlineStatus: 'offline', lastSeenAt: String(entry.lastSeenAt) };
   }
   const ageMs = Date.now() - new Date(entry.lastSeenAt).getTime();
-  if (ageMs <= 120000) {
-    return {
-      onlineStatus: entry.status === 'dnd' ? 'dnd' : (entry.status === 'busy' ? 'busy' : 'online'),
-      lastSeenAt: String(entry.lastSeenAt),
-    };
+  if (entry.status === 'typing' && ageMs <= 12000) {
+    return { onlineStatus: 'typing', lastSeenAt: String(entry.lastSeenAt) };
   }
-  if (ageMs <= 900000 || isOnDuty) {
-    return { onlineStatus: 'away', lastSeenAt: String(entry.lastSeenAt) };
+  if ((entry.status === 'busy' || entry.status === 'dnd') && ageMs <= 900000) {
+    return { onlineStatus: entry.status, lastSeenAt: String(entry.lastSeenAt) };
+  }
+  if (ageMs <= 90000) {
+    return { onlineStatus: 'online', lastSeenAt: String(entry.lastSeenAt) };
   }
   return { onlineStatus: 'offline', lastSeenAt: String(entry.lastSeenAt) };
 }
@@ -4606,11 +4602,58 @@ function appendMessageRowSafe_(msgObj) {
   }
 }
 
+function saveVoiceAudioChunked_(rawAudioUrl) {
+  const clean = String(rawAudioUrl || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 45000) return clean;
+  const maxTotal = 3200000;
+  const limited = clean.slice(0, maxTotal);
+  const chunkSize = 44000;
+  const chunkId = 'vc_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+  const ss = getSpreadsheet_();
+  let sheet = ss.getSheetByName('Voice_Chunks');
+  if (!sheet) {
+    sheet = ss.insertSheet('Voice_Chunks');
+    sheet.appendRow(['chunkId', 'seq', 'data', 'createdAt']);
+  }
+  const nowIso = new Date().toISOString();
+  const rows = [];
+  for (let i = 0, seq = 0; i < limited.length; i += chunkSize, seq++) {
+    rows.push([chunkId, seq, limited.slice(i, i + chunkSize), nowIso]);
+  }
+  if (rows.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 4).setValues(rows);
+  }
+  return 'voice_chunk:' + chunkId;
+}
+
+function getVoiceAudioData(chunkRef) {
+  const ref = String(chunkRef || '').trim();
+  if (!ref) return { ok: false, audioUrl: '' };
+  if (ref.indexOf('voice_chunk:') !== 0) {
+    return { ok: true, audioUrl: ref };
+  }
+  const chunkId = ref.slice('voice_chunk:'.length).trim();
+  const ss = getSpreadsheet_();
+  const sheet = ss.getSheetByName('Voice_Chunks');
+  if (!sheet || sheet.getLastRow() < 2) return { ok: false, audioUrl: '' };
+  const vals = sheet.getDataRange().getValues();
+  const parts = [];
+  for (let r = 1; r < vals.length; r++) {
+    if (String(vals[r][0] || '').trim() === chunkId) {
+      parts.push({ seq: Number(vals[r][1] || 0), data: String(vals[r][2] || '') });
+    }
+  }
+  parts.sort(function (a, b) { return a.seq - b.seq; });
+  const joined = parts.map(function (p) { return p.data; }).join('');
+  return { ok: Boolean(joined), audioUrl: joined };
+}
+
 function sendCaseMessage(channelId, patientName, body, priority, messageType, audioUrl, durationSec) {
   const user = requireClinicalUser_('chat');
   const isVoice = String(messageType || '').toLowerCase() === 'voice' && Boolean(audioUrl);
-  const cleanAudio = isVoice ? String(audioUrl || '').trim().slice(0, 48000) : '';
-  const cleanDur = isVoice ? Math.max(1, Math.min(60, Math.round(Number(durationSec) || 1))) : 0;
+  const cleanAudio = isVoice ? saveVoiceAudioChunked_(audioUrl) : '';
+  const cleanDur = isVoice ? Math.max(1, Math.min(300, Math.round(Number(durationSec) || 1))) : 0;
   const cleanBody = String(body || '').trim().slice(0, 2000) || (isVoice ? ('Nota de voz (' + cleanDur + ' s)') : '');
   if (!cleanBody && !cleanAudio) {
     throw new Error('Escribe un mensaje o graba una nota de voz antes de enviar.');
@@ -4619,7 +4662,7 @@ function sendCaseMessage(channelId, patientName, body, priority, messageType, au
     id: 'msg_' + Date.now(),
     channelId: String(channelId || 'general').slice(0, 80),
     patientName: String(patientName || 'Canal General UTI').slice(0, 120),
-    senderEmail: user.email,
+    senderEmail: extractCleanEmail_(user.email),
     senderName: user.displayName,
     senderRole: user.role,
     body: cleanBody,
@@ -4629,14 +4672,15 @@ function sendCaseMessage(channelId, patientName, body, priority, messageType, au
     audioUrl: cleanAudio,
     durationSec: isVoice ? cleanDur : '',
   });
-  try { touchUserPresence_(user.email, null); } catch (e) {}
+  try { touchUserPresence_(user.email, 'online'); } catch (e) {}
   invalidateCache_();
   return getLiveSnapshotInternal_(user);
 }
 
 function setUserPresenceStatus(status) {
   const user = requireClinicalUser_('chat');
-  const cleanStatus = (status === 'online' || status === 'busy' || status === 'dnd' || status === 'offline') ? status : 'online';
+  const raw = String(status || 'online').toLowerCase();
+  const cleanStatus = (raw === 'online' || raw === 'typing' || raw === 'busy' || raw === 'dnd' || raw === 'offline') ? raw : 'online';
   const presenceMap = touchUserPresence_(user.email, cleanStatus);
   return { ok: true, status: cleanStatus, presenceMap: presenceMap };
 }
@@ -9250,8 +9294,8 @@ function doPost(e) {
     }
     if (action === 'sendMessage') {
       const isVoice = String(body.messageType || '').toLowerCase() === 'voice' && Boolean(body.audioUrl);
-      const audioUrl = isVoice ? String(body.audioUrl || '').trim().slice(0, 48000) : '';
-      const durationSec = isVoice ? Math.max(1, Math.min(60, Math.round(Number(body.durationSec) || 1))) : 0;
+      const audioUrl = isVoice ? saveVoiceAudioChunked_(body.audioUrl) : '';
+      const durationSec = isVoice ? Math.max(1, Math.min(300, Math.round(Number(body.durationSec) || 1))) : 0;
       const text = String(body.body || '').trim().slice(0, 2000) || (isVoice ? ('Nota de voz (' + durationSec + ' s)') : '');
       if (!text && !audioUrl) return buildJsonResponse_({ ok: false, error: 'Escribe un mensaje o graba una nota de voz antes de enviar.' });
       const channelId = String(body.channelId || 'general').trim().slice(0, 80) || 'general';
