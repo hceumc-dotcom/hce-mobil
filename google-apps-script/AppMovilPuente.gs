@@ -637,6 +637,15 @@ function buildLauncherSummaryBridge_(params) {
   };
 }
 
+function normalizeVerifyCodeBridge_(val) {
+  const raw = String(val || '').replace(/[\s-]/g, '').toUpperCase();
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length > 0 && digits.length <= 6 && raw === digits) {
+    return ('000000' + digits).slice(-6);
+  }
+  return digits || raw;
+}
+
 function respondChallengeBridge_(challengeId, code, decision) {
   const ss = getBridgeSpreadsheet_();
   const sheet = ss.getSheetByName(BRIDGE_TABS.VERIFY_CHALLENGES);
@@ -644,8 +653,11 @@ function respondChallengeBridge_(challengeId, code, decision) {
     return { ok: false, error: 'La solicitud de verificación expiró o no existe.' };
   }
   const cleanId = String(challengeId || '').trim();
-  const cleanCode = String(code || '').trim().toUpperCase();
+  const cleanCode = normalizeVerifyCodeBridge_(code);
   const cleanDecision = String(decision || '').trim().toLowerCase() === 'approve' ? 'approved' : 'denied';
+  if (!cleanCode || cleanCode.length < 6) {
+    return { ok: false, error: 'Ingresa los 6 dígitos del código de verificación.' };
+  }
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -678,7 +690,7 @@ function respondChallengeBridge_(challengeId, code, decision) {
         SpreadsheetApp.flush();
         return { ok: false, error: 'Se superó el límite de intentos para este código.' };
       }
-      const expectedCode = String(data[r][codeCol] || '').trim().toUpperCase();
+      const expectedCode = normalizeVerifyCodeBridge_(data[r][codeCol]);
       if (!safeEqualBridge_(expectedCode, cleanCode)) {
         sheet.getRange(r + 1, attemptsCol + 1).setValue(attempts + 1);
         SpreadsheetApp.flush();

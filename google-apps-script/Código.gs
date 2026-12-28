@@ -7800,7 +7800,7 @@ function writeVerifyChallengeToSheet_(rec, networkLabel) {
   sheet.appendRow([
     rec.challengeId,
     rec.email,
-    rec.code,
+    '',
     rec.deviceInfo,
     networkLabel || 'Red hospitalaria / externa',
     rec.status || 'pending',
@@ -7809,6 +7809,11 @@ function writeVerifyChallengeToSheet_(rec, networkLabel) {
     rec.expiresAt,
     rec.respondedAt || '',
   ]);
+  try {
+    const codeCell = sheet.getRange(sheet.getLastRow(), 3);
+    codeCell.setNumberFormat('@');
+    codeCell.setValue(String(rec.code || ''));
+  } catch (e) {}
   SpreadsheetApp.flush();
 }
 
@@ -7874,10 +7879,22 @@ function checkSessionVerifyChallenge(challengeId) {
   }
 }
 
+function normalizeVerifyCodeDigits_(val) {
+  const raw = String(val || '').replace(/[\s-]/g, '').toUpperCase();
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length > 0 && digits.length <= 6 && raw === digits) {
+    return ('000000' + digits).slice(-6);
+  }
+  return digits || raw;
+}
+
 function respondSessionVerifyChallenge(challengeId, code, decision) {
   const cleanId = String(challengeId || '').trim();
-  const cleanCode = String(code || '').trim().toUpperCase();
+  const cleanCode = normalizeVerifyCodeDigits_(code);
   const cleanDecision = String(decision || '').trim().toLowerCase() === 'approve' ? 'approved' : 'denied';
+  if (!cleanCode || cleanCode.length < 6) {
+    throw new Error('Ingresa los 6 dígitos del código de verificación.');
+  }
   const sc = CacheService.getScriptCache();
   const raw = sc.get(VERIFY_CHALLENGE_PREFIX_ + cleanId);
   const rec = raw ? JSON.parse(raw) : readVerifyChallengeFromSheet_(cleanId);
@@ -7895,7 +7912,7 @@ function respondSessionVerifyChallenge(challengeId, code, decision) {
     syncVerifyChallengeStatusToSheet_(cleanId, { status: 'expired', attempts: attempts });
     throw new Error('Se superó el límite de intentos para este código.');
   }
-  if (!safeStringsEqual_(String(rec.code || '').toUpperCase(), cleanCode)) {
+  if (!safeStringsEqual_(normalizeVerifyCodeDigits_(rec.code), cleanCode)) {
     rec.attempts = attempts + 1;
     sc.put(VERIFY_CHALLENGE_PREFIX_ + cleanId, JSON.stringify(rec), VERIFY_CHALLENGE_TTL_SEC_);
     syncVerifyChallengeStatusToSheet_(cleanId, { attempts: rec.attempts });

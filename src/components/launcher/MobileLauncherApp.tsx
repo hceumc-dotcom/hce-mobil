@@ -1494,7 +1494,7 @@ export function MobileLauncherApp({
                           id={`code-${item.challengeId}`}
                           type="text"
                           inputMode="numeric"
-                          maxLength={6}
+                          maxLength={7}
                           placeholder="000000"
                           value={codeInputs[item.challengeId] || ''}
                           onChange={(e) => {
@@ -2024,7 +2024,7 @@ export function MobileLauncherApp({
               <input
                 type="text"
                 inputMode="numeric"
-                maxLength={6}
+                maxLength={7}
                 placeholder="Código de 6 dígitos"
                 value={codeInputs[activePopup.challengeId] || ''}
                 onChange={(e) => {

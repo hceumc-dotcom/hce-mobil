@@ -1719,7 +1719,6 @@
             '</div>';
           return;
         }
-        var reauthUrl = getSafeGoogleReauthUrl(ch.googleReauthUrl || '', (STATE.user && STATE.user.email) || '');
         var destLines = '';
         if (ch.hasRegisteredPhone && ch.maskedPhone) {
           destLines += '<div style="font-size:11px;color:#334155;margin-top:4px;">Móvil registrado en RBAC: <strong class="mono">' + esc(ch.maskedPhone) + '</strong></div>';
@@ -1754,7 +1753,6 @@
             '<div style="margin-top:12px;padding-top:10px;border-top:1px solid #E2E8F0;">' +
               '<div style="font-size:11px;color:#475569;margin-bottom:8px;">¿No recibiste el mensaje de autorización en tu celular?</div>' +
               '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">' +
-                '<a class="btn btn-primary" style="font-size:11px;text-decoration:none;" href="' + esc(reauthUrl) + '" target="_top" rel="noopener">Colocar contraseña de Google para reabrir</a>' +
                 '<button type="button" class="btn btn-light" style="font-size:11px;" onclick="requestMobileSessionVerify()">Reenviar</button>' +
                 '<button type="button" class="btn btn-light" style="font-size:11px;color:#991B1B;" onclick="cancelMobileSessionVerify()">Cancelar</button>' +
               '</div>' +

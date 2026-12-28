@@ -2877,7 +2877,7 @@ async function startServer() {
     purgeExpiredVerifyChallenges();
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const challengeId = String(body.challengeId || '').trim();
-    const code = String(body.code || '').trim();
+    const code = String(body.code || '').replace(/[\s-]/g, '').trim();
     const decision = String(body.decision || '').trim().toLowerCase();
     const ch = sessionVerifyChallenges.get(challengeId) as (typeof sessionVerifyChallenges extends Map<string, infer V> ? V & { attempts?: number } : never) | undefined;
     if (!ch) {
@@ -2898,8 +2898,9 @@ async function startServer() {
       res.status(429).json({ ok: false, status: 'expired', error: 'Se superó el límite de intentos.' });
       return;
     }
+    const expectedNormalized = String(ch.code || '').replace(/[\s-]/g, '').trim();
     const providedBuf = Buffer.from(code, 'utf8');
-    const expectedBuf = Buffer.from(ch.code, 'utf8');
+    const expectedBuf = Buffer.from(expectedNormalized, 'utf8');
     if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
       ch.attempts = (ch.attempts || 0) + 1;
       res.status(403).json({ ok: false, error: 'El código de verificación no coincide.' });
@@ -2922,11 +2923,12 @@ async function startServer() {
   app.get('/verify-session', (req, res) => {
     purgeExpiredVerifyChallenges();
     const challengeId = String(req.query.challenge || '').trim();
-    const codeParam = String(req.query.code || '').trim();
+    const codeParam = String(req.query.code || '').replace(/[\s-]/g, '').trim();
     const decisionParam = String(req.query.decision || '').trim().toLowerCase();
     const isDirect = String(req.query.direct || '') === '1' && (decisionParam === 'approve' || decisionParam === 'deny');
     const ch = challengeId ? sessionVerifyChallenges.get(challengeId) : undefined;
-    const isCodeMatch = Boolean(ch && codeParam && Buffer.from(codeParam, 'utf8').length === Buffer.from(ch.code, 'utf8').length && crypto.timingSafeEqual(Buffer.from(codeParam, 'utf8'), Buffer.from(ch.code, 'utf8')));
+    const expectedNorm = ch ? String(ch.code || '').replace(/[\s-]/g, '').trim() : '';
+    const isCodeMatch = Boolean(ch && codeParam && Buffer.from(codeParam, 'utf8').length === Buffer.from(expectedNorm, 'utf8').length && crypto.timingSafeEqual(Buffer.from(codeParam, 'utf8'), Buffer.from(expectedNorm, 'utf8')));
     const isValid = Boolean(ch && ch.status === 'pending' && Date.now() <= ch.expiresAt && isCodeMatch);
 
     if (isDirect) {
