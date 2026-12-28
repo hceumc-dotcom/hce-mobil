@@ -3038,6 +3038,7 @@ async function startServer() {
     id: string;
     bedCode: string;
     unit: string;
+    fullName: string;
     initials: string;
     severity: 'Crítico' | 'Vigilancia' | 'Estable';
     ventilated: boolean;
@@ -3048,6 +3049,7 @@ async function startServer() {
     id: string;
     unit: string;
     channelId: string;
+    patientName?: string;
     senderName: string;
     senderRole: string;
     body: string;
@@ -3066,30 +3068,63 @@ async function startServer() {
   }
 
   const launcherPatients: LauncherPatientRef[] = [
-    { id: 'pat_01', bedCode: 'UTI-01', unit: 'UTI', initials: 'C.M.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas', 'Jefatura Medicina Crítica HCE'] },
-    { id: 'pat_02', bedCode: 'UTI-02', unit: 'UTI', initials: 'C.S.', severity: 'Crítico', ventilated: true, doctorEmails: ['avargas@hce.com.ve', 'rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas', 'Dr. Ricardo Quintero'] },
-    { id: 'pat_03', bedCode: 'UTI-03', unit: 'UTI', initials: 'M.V.', severity: 'Estable', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'pat_04', bedCode: 'UTI-04', unit: 'UTI', initials: 'Y.R.', severity: 'Vigilancia', ventilated: true, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'pat_05', bedCode: 'UTI-05', unit: 'UTI', initials: 'S.G.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'pat_07', bedCode: 'UTI-07', unit: 'UTI', initials: 'M.A.', severity: 'Crítico', ventilated: true, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'pat_08', bedCode: 'UTI-08', unit: 'UTI', initials: 'H.P.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'pat_01', bedCode: 'UTI-01', unit: 'UTI', fullName: 'Carlos Mendoza', initials: 'C.M.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas', 'Jefatura Medicina Crítica HCE'] },
+    { id: 'pat_02', bedCode: 'UTI-02', unit: 'UTI', fullName: 'Carmen Silva', initials: 'C.S.', severity: 'Crítico', ventilated: true, doctorEmails: ['avargas@hce.com.ve', 'rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas', 'Dr. Ricardo Quintero'] },
+    { id: 'pat_03', bedCode: 'UTI-03', unit: 'UTI', fullName: 'Manuel Valera', initials: 'M.V.', severity: 'Estable', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'pat_04', bedCode: 'UTI-04', unit: 'UTI', fullName: 'Yolanda del Valle Rivas', initials: 'Y.R.', severity: 'Vigilancia', ventilated: true, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'pat_05', bedCode: 'UTI-05', unit: 'UTI', fullName: 'Samuel Gómez', initials: 'S.G.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'pat_07', bedCode: 'UTI-07', unit: 'UTI', fullName: 'Miriam Alarcón', initials: 'M.A.', severity: 'Crítico', ventilated: true, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'pat_08', bedCode: 'UTI-08', unit: 'UTI', fullName: 'Héctor Paredes', initials: 'H.P.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
     // Unidades clínicas adicionales del Hospital de Clínicas del Este
-    { id: 'hos_01', bedCode: 'HOS-201', unit: 'HOS', initials: 'L.G.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'hos_02', bedCode: 'HOS-204', unit: 'HOS', initials: 'A.P.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'hos_03', bedCode: 'HOS-206', unit: 'HOS', initials: 'R.D.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'hos_04', bedCode: 'HOS-208', unit: 'HOS', initials: 'M.C.', severity: 'Estable', ventilated: false, doctorEmails: ['rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Ricardo Quintero'] },
-    { id: 'hos_05', bedCode: 'HOS-210', unit: 'HOS', initials: 'J.F.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'hos_06', bedCode: 'HOS-212', unit: 'HOS', initials: 'P.N.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'eme_01', bedCode: 'EME-01', unit: 'EME', initials: 'D.R.', severity: 'Crítico', ventilated: true, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'eme_02', bedCode: 'EME-02', unit: 'EME', initials: 'V.T.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'eme_03', bedCode: 'EME-04', unit: 'EME', initials: 'E.B.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'eme_04', bedCode: 'EME-05', unit: 'EME', initials: 'K.M.', severity: 'Estable', ventilated: false, doctorEmails: ['rquintero@hce.com.ve'], doctorNames: ['Dr. Ricardo Quintero'] },
-    { id: 'neo_01', bedCode: 'NEO-01', unit: 'NEO', initials: 'RN.L.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'neo_02', bedCode: 'NEO-02', unit: 'NEO', initials: 'RN.M.', severity: 'Crítico', ventilated: true, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'ped_01', bedCode: 'PED-01', unit: 'PED', initials: 'S.L.', severity: 'Estable', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
-    { id: 'ped_02', bedCode: 'PED-02', unit: 'PED', initials: 'T.A.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas'] },
-    { id: 'cor_01', bedCode: 'COR-01', unit: 'COR', initials: 'H.P.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Ricardo Quintero'] },
-    { id: 'cor_02', bedCode: 'COR-02', unit: 'COR', initials: 'G.S.', severity: 'Crítico', ventilated: true, doctorEmails: ['rquintero@hce.com.ve'], doctorNames: ['Dr. Ricardo Quintero'] },
+    { id: 'hos_01', bedCode: 'HOS-201', unit: 'HOS', fullName: 'Luis González', initials: 'L.G.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'hos_02', bedCode: 'HOS-204', unit: 'HOS', fullName: 'Ana Pérez', initials: 'A.P.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'hos_03', bedCode: 'HOS-206', unit: 'HOS', fullName: 'Rosa Delgado', initials: 'R.D.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'hos_04', bedCode: 'HOS-208', unit: 'HOS', fullName: 'Marcos Castro', initials: 'M.C.', severity: 'Estable', ventilated: false, doctorEmails: ['rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Ricardo Quintero'] },
+    { id: 'hos_05', bedCode: 'HOS-210', unit: 'HOS', fullName: 'Julia Franco', initials: 'J.F.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'hos_06', bedCode: 'HOS-212', unit: 'HOS', fullName: 'Pedro Navarro', initials: 'P.N.', severity: 'Estable', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'eme_01', bedCode: 'EME-01', unit: 'EME', fullName: 'Diego Rojas', initials: 'D.R.', severity: 'Crítico', ventilated: true, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'eme_02', bedCode: 'EME-02', unit: 'EME', fullName: 'Valeria Torres', initials: 'V.T.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'eme_03', bedCode: 'EME-04', unit: 'EME', fullName: 'Elena Brito', initials: 'E.B.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'eme_04', bedCode: 'EME-05', unit: 'EME', fullName: 'Kevin Morales', initials: 'K.M.', severity: 'Estable', ventilated: false, doctorEmails: ['rquintero@hce.com.ve'], doctorNames: ['Dr. Ricardo Quintero'] },
+    { id: 'neo_01', bedCode: 'NEO-01', unit: 'NEO', fullName: 'RN López', initials: 'RN.L.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['smendoza@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'neo_02', bedCode: 'NEO-02', unit: 'NEO', fullName: 'RN Martínez', initials: 'RN.M.', severity: 'Crítico', ventilated: true, doctorEmails: ['avargas@hce.com.ve'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'ped_01', bedCode: 'PED-01', unit: 'PED', fullName: 'Sofía León', initials: 'S.L.', severity: 'Estable', ventilated: false, doctorEmails: ['smendoza@hce.com.ve'], doctorNames: ['Dra. Sofía Mendoza'] },
+    { id: 'ped_02', bedCode: 'PED-02', unit: 'PED', fullName: 'Tomás Arias', initials: 'T.A.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['avargas@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Alejandro Vargas'] },
+    { id: 'cor_01', bedCode: 'COR-01', unit: 'COR', fullName: 'Hugo Peña', initials: 'H.P.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Ricardo Quintero'] },
+    { id: 'cor_02', bedCode: 'COR-02', unit: 'COR', fullName: 'Gabriel Suárez', initials: 'G.S.', severity: 'Crítico', ventilated: true, doctorEmails: ['rquintero@hce.com.ve'], doctorNames: ['Dr. Ricardo Quintero'] },
+  ];
+
+  const previewDutyStaff = [
+    {
+      id: 'duty_vargas',
+      name: 'Dr. Alejandro Vargas',
+      role: 'Médico Intensivista',
+      shiftLabel: 'Guardia de hoy',
+      timeRange: '07:00 - 19:00',
+      email: 'avargas@hce.com.ve',
+      phone: '+58 414 210 1122',
+      isOnDutyToday: true,
+    },
+    {
+      id: 'duty_mendoza',
+      name: 'Dra. Sofía Mendoza',
+      role: 'Residente UTI',
+      shiftLabel: 'Guardia de hoy',
+      timeRange: '07:00 - 07:00',
+      email: 'smendoza@hce.com.ve',
+      phone: '+58 414 310 2244',
+      isOnDutyToday: true,
+    },
+    {
+      id: 'duty_flores',
+      name: 'Lcda. María Flores',
+      role: 'Enfermería UTI',
+      shiftLabel: 'Guardia de hoy',
+      timeRange: '07:00 - 19:00',
+      email: 'mflores@hce.com.ve',
+      phone: '+58 412 555 0180',
+      isOnDutyToday: true,
+    },
   ];
 
   const launcherMessages: LauncherMessage[] = [
@@ -3097,6 +3132,7 @@ async function startServer() {
       id: 'msg_1',
       unit: 'UTI',
       channelId: 'general',
+      patientName: 'Canal General UTI',
       senderName: 'Jefatura UTI HCE',
       senderRole: 'admin',
       body: 'Entrega de guardia completada. UTI-02 y UTI-07 bajo soporte ventilatorio invasivo.',
@@ -3108,6 +3144,7 @@ async function startServer() {
       id: 'msg_2',
       unit: 'UTI',
       channelId: 'pat_02',
+      patientName: 'UTI-02 · Carmen Silva',
       senderName: 'Dr. Alejandro Vargas',
       senderRole: 'doctor',
       body: 'Junta Médica UTI-02: lactato arterial en descenso (2.4 mmol/L) tras ajuste de fluidoterapia guiada por ecografía.',
@@ -3119,6 +3156,7 @@ async function startServer() {
       id: 'msg_3',
       unit: 'UTI',
       channelId: 'pat_02',
+      patientName: 'UTI-02 · Carmen Silva',
       senderName: 'Lcda. María Flores',
       senderRole: 'nurse',
       body: 'Control horario: PAM 68 mmHg con Norepinefrina 0.24 mcg/kg/min, SpO2 94%, diuresis 45 mL/h.',
@@ -3130,6 +3168,7 @@ async function startServer() {
       id: 'msg_5',
       unit: 'UTI',
       channelId: 'pat_02',
+      patientName: 'UTI-02 · Carmen Silva',
       senderName: 'Jefatura UTI HCE',
       senderRole: 'admin',
       body: 'Consenso de sala: sostener meta PAM ≥ 65 mmHg y reevaluar gases arteriales en 2 horas.',
@@ -3141,6 +3180,7 @@ async function startServer() {
       id: 'msg_hos_1',
       unit: 'HOS',
       channelId: 'general',
+      patientName: 'Canal General HOS',
       senderName: 'Supervisión Hospitalización',
       senderRole: 'nurse',
       body: 'Se completaron rondas de piso 2. Alta probable en HOS-206 posterior a evaluación de cardiología.',
@@ -3152,6 +3192,7 @@ async function startServer() {
       id: 'msg_eme_1',
       unit: 'EME',
       channelId: 'general',
+      patientName: 'Canal General EME',
       senderName: 'Coordinación Emergencia',
       senderRole: 'doctor',
       body: 'Cubículo EME-01 en protocolo de estabilización; pendiente cama de traslado si requiere soporte continuo.',
@@ -3227,6 +3268,7 @@ async function startServer() {
 
     const unitPatients = launcherPatients.filter((p) => p.unit === unit);
     const scopedPatients = unitPatients.length > 0 ? unitPatients : launcherPatients.filter((p) => p.unit === 'UTI');
+    const activePatIds = new Set(scopedPatients.map((p) => p.id));
     const doctorPatients = scopedPatients.filter((p) => {
       if (!email && !doctorName) return false;
       const emailMatch = email && p.doctorEmails.some((e) => e.toLowerCase() === email);
@@ -3235,12 +3277,13 @@ async function startServer() {
     });
 
     const unitMessages = launcherMessages
-      .filter((m) => m.unit === unit || m.unit === 'ALL')
+      .filter((m) => (m.unit === unit || m.unit === 'ALL') && (m.channelId === 'general' || m.channelId.startsWith('dm_') || activePatIds.has(m.channelId)))
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .map((m) => ({
         id: m.id,
         unit: m.unit,
         channelId: m.channelId,
+        patientName: m.patientName || '',
         senderName: m.senderName,
         senderRole: m.senderRole,
         body: m.body,
@@ -3268,7 +3311,7 @@ async function startServer() {
         remainingSec: Math.max(0, Math.round((ch.expiresAt - now) / 1000)),
       }));
 
-    const totalPatients = unitPatients.length;
+    const totalPatients = scopedPatients.length;
     const myPatientsCount = doctorPatients.length;
     const activeBadgeCount = mode === 'doctor' ? myPatientsCount : totalPatients;
     const unreadMessages = unitMessages.filter((m) => !m.isRead).length;
@@ -3278,6 +3321,8 @@ async function startServer() {
       ok: true,
       authorized: true,
       unit,
+      unitName: 'Unidad de Terapia Intensiva',
+      centerName: 'Hospital de Clínicas del Este',
       mode,
       email,
       resolvedEmail,
@@ -3285,17 +3330,19 @@ async function startServer() {
       totalPatients,
       doctorPatients: myPatientsCount,
       activeBadgeCount,
-      criticalCount: unitPatients.filter((p) => p.severity === 'Crítico').length,
-      ventilatedCount: unitPatients.filter((p) => p.ventilated).length,
+      criticalCount: scopedPatients.filter((p) => p.severity === 'Crítico').length,
+      ventilatedCount: scopedPatients.filter((p) => p.ventilated).length,
       unreadMessages,
       activeAlertsCount,
       pendingApprovalsCount: pendingApprovals.length,
       messages: unitMessages,
       alerts: unitAlerts,
       pendingApprovals,
-      patientsPreview: (mode === 'doctor' ? doctorPatients : unitPatients).map((p) => ({
+      dutyStaff: previewDutyStaff,
+      patientsPreview: (mode === 'doctor' ? doctorPatients : scopedPatients).map((p) => ({
         id: p.id,
         bedCode: p.bedCode,
+        fullName: p.fullName,
         initials: p.initials,
         severity: p.severity,
         ventilated: p.ventilated,
@@ -3337,6 +3384,8 @@ async function startServer() {
   app.post('/api/launcher/messages/send', express.json({ limit: '8kb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unit = normalizeUnitCode(body.unit);
+    const channelId = String(body.channelId || 'general').trim().slice(0, 80) || 'general';
+    const patientName = String(body.patientName || `Canal General ${unit}`).trim().slice(0, 120);
     const text = String(body.body || '').trim().slice(0, 600);
     const senderName = String(body.senderName || 'Personal Clínico').trim().slice(0, 80);
     const senderRole = String(body.senderRole || 'doctor').trim().slice(0, 32);
@@ -3349,7 +3398,8 @@ async function startServer() {
     const item: LauncherMessage = {
       id: 'msg_' + crypto.randomBytes(6).toString('hex'),
       unit,
-      channelId: 'general',
+      channelId,
+      patientName,
       senderName,
       senderRole,
       body: text,
@@ -3365,7 +3415,7 @@ async function startServer() {
     const unit = normalizeUnitCode(req.query.unit);
     const unitName = String(req.query.name || `Unidad ${unit}`).trim().slice(0, 60);
     const mode = String(req.query.mode || 'total').toLowerCase() === 'doctor' ? 'doctor' : 'total';
-    const shortName = `HCE ${unit}`.slice(0, 12);
+    const shortName = 'HCE';
     const startUrl = `/?launcher=1&unit=${encodeURIComponent(unit)}&mode=${encodeURIComponent(mode)}`;
     const manifest = {
       id: startUrl,

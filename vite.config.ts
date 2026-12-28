@@ -26,7 +26,7 @@ export default defineConfig(() => {
         manifest: {
           id: `${basePath}?launcher=1`,
           name: 'HCE Móvil · Unidad Clínica',
-          short_name: 'HCE UTI',
+          short_name: 'HCE',
           description:
             'Aplicación de inicio Android y iOS para el Hospital de Clínicas del Este: contador de pacientes, mensajería de unidad y aprobación de sesiones de escritorio.',
           start_url: `${basePath}?launcher=1`,

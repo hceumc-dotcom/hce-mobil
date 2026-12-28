@@ -5,22 +5,23 @@ import {
   Bell,
   Check,
   CheckCircle2,
-  Download,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   ExternalLink,
   Home,
   Laptop,
   MessageSquare,
+  Power,
   RefreshCw,
   Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
-  Upload,
   UserCheck,
   Users,
   XCircle,
 } from 'lucide-react';
-import { convertImageToWebP } from '../../utils/imageToWebp';
 import {
   renderLauncherIconDataUrl,
   syncNativeAppBadge,
@@ -31,8 +32,8 @@ import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   DEFAULT_LAUNCHER_CONFIG,
-  STAFF_PRESETS,
   UNIT_PRESETS,
+  type DutyStaffMember,
   type LauncherConfig,
   type LauncherSection,
   type LauncherSummaryResponse,
@@ -54,6 +55,22 @@ function isExpressPreviewHost(): boolean {
 function safeHttpsUrl(raw: string | null | undefined): string {
   const trimmed = String(raw || '').trim();
   return /^https:\/\//i.test(trimmed) ? trimmed : '';
+}
+
+function isEmailPrefixName(nameVal: string, emailVal: string): boolean {
+  const n = String(nameVal || '').trim().toLowerCase();
+  if (!n) return true;
+  const em = String(emailVal || '').trim().toLowerCase();
+  if (!em || !em.includes('@')) return false;
+  const prefix = em.split('@')[0];
+  return n === em || n === prefix || n.replace(/\./g, '') === prefix.replace(/\./g, '');
+}
+
+function makeDmChannelId(member: DutyStaffMember): string {
+  const base = (member.email || member.name || member.id || 'personal')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '_');
+  return `dm_${base.slice(0, 60)}`;
 }
 
 function parseInvitationLinkOrParams(rawUrl: string): Partial<LauncherConfig> | null {
@@ -147,6 +164,11 @@ function loadInitialConfig(): LauncherConfig {
     savedEmail ||
     (isPreview ? 'hceumc@gmail.com' : '');
 
+  const savedUserName =
+    saved.userName && !isEmailPrefixName(saved.userName, effectiveEmail)
+      ? saved.userName
+      : '';
+
   const next: LauncherConfig = {
     ...DEFAULT_LAUNCHER_CONFIG,
     ...saved,
@@ -159,8 +181,9 @@ function loadInitialConfig(): LauncherConfig {
         : saved.badgeMode || DEFAULT_LAUNCHER_CONFIG.badgeMode,
     userEmail: effectiveEmail,
     userName:
-      saved.userName ||
-      (effectiveEmail === 'hceumc@gmail.com' ? 'Jefatura Médica' : ''),
+      savedUserName ||
+      (effectiveEmail === 'hceumc@gmail.com' ? 'Jefatura Medicina Crítica HCE' : ''),
+    autoLaunchOnBoot: Boolean(saved.autoLaunchOnBoot),
     gasApiUrl: safeHttpsUrl(urlApi) || safeHttpsUrl(saved.gasApiUrl) || safeHttpsUrl(envApi),
   };
 
@@ -209,30 +232,33 @@ export function MobileLauncherApp({
   const [iconPreviewUrl, setIconPreviewUrl] = useState<string>(`${BASE_ASSET}pwa-512x512.png`);
   const [badgeApiSupported, setBadgeApiSupported] = useState<boolean>(false);
 
+  // Menú del personal interno de guardia encabezado por el ícono en Inicio
+  const [staffMenuOpen, setStaffMenuOpen] = useState<boolean>(false);
+  const [selectedStaffForDm, setSelectedStaffForDm] = useState<DutyStaffMember | null>(null);
+  const [dmDraft, setDmDraft] = useState<string>('');
+  const [dmPriority, setDmPriority] = useState<'normal' | 'urgent'>('normal');
+  const [dmSending, setDmSending] = useState<boolean>(false);
+  const [dmFeedback, setDmFeedback] = useState<string>('');
+
   // Estado de aprobación de sesiones de escritorio
   const [codeInputs, setCodeInputs] = useState<Record<string, string>>({});
   const [approvalFeedback, setApprovalFeedback] = useState<
     Record<string, { ok: boolean; text: string }>
   >({});
   const [respondingId, setRespondingId] = useState<string | null>(null);
-  const [demoChallenge, setDemoChallenge] = useState<{
-    challengeId: string;
-    code: string;
-    deviceInfo: string;
-  } | null>(null);
-  const [creatingDemo, setCreatingDemo] = useState<boolean>(false);
 
-  // Estado del compositor de mensajería
+  // Estado del compositor y canal activo de mensajería (General + por Paciente + Directos)
+  const [activeChatId, setActiveChatId] = useState<string>('general');
   const [draftMsg, setDraftMsg] = useState<string>('');
   const [draftPriority, setDraftPriority] = useState<'normal' | 'urgent'>('normal');
   const [sendingMsg, setSendingMsg] = useState<boolean>(false);
   const [msgFeedback, setMsgFeedback] = useState<string>('');
 
-  // Estado de configuración y logo WebP
-  const [logoStatus, setLogoStatus] = useState<string>('');
+  // Notificaciones, arranque automático y popup
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
+  const [bootSyncStatus, setBootSyncStatus] = useState<string>('');
   const [popupChallengeId, setPopupChallengeId] = useState<string | null>(null);
   const [dismissedPopupIds, setDismissedPopupIds] = useState<Record<string, boolean>>({});
   const prevPendingIdsRef = useRef<Set<string>>(new Set());
@@ -317,7 +343,7 @@ export function MobileLauncherApp({
           unit: config.unitCode,
           mode: config.badgeMode,
           email: config.userEmail,
-          doctorName: config.userName,
+          doctorName: isEmailPrefixName(config.userName, config.userEmail) ? '' : config.userName,
         });
         const endpoint = useGas
           ? `${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`
@@ -330,14 +356,42 @@ export function MobileLauncherApp({
         setSummary(data);
         setErrorMsg('');
 
-        // Sincronizar automáticamente correo completo y nombre real desde Staff_Users (RBAC)
+        // Sincronizar automáticamente correo, nombre verdadero y branding definido por el administrador del portal
         const patch: Partial<LauncherConfig> = {};
+        const nextEmail = data.resolvedEmail || config.userEmail;
         if (data.resolvedEmail && data.resolvedEmail !== config.userEmail) {
           patch.userEmail = data.resolvedEmail;
           setLinkEmailDraft(data.resolvedEmail);
         }
-        if (data.resolvedName && data.resolvedName !== config.userName) {
-          patch.userName = data.resolvedName;
+        if (data.resolvedName) {
+          const resolvedIsPlaceholder = isEmailPrefixName(data.resolvedName, nextEmail);
+          const currentIsPlaceholder = isEmailPrefixName(config.userName, nextEmail);
+          if (!resolvedIsPlaceholder && data.resolvedName !== config.userName) {
+            patch.userName = data.resolvedName;
+          } else if (currentIsPlaceholder && !resolvedIsPlaceholder) {
+            patch.userName = data.resolvedName;
+          } else if (currentIsPlaceholder && resolvedIsPlaceholder && config.userName) {
+            patch.userName = '';
+          }
+        }
+        if (data.unit && data.unit !== config.unitCode) {
+          patch.unitCode = data.unit;
+        }
+        if (data.unitName && data.unitName !== config.unitName) {
+          patch.unitName = data.unitName;
+        }
+        if (
+          data.logoUrl &&
+          (/^(https:\/\/|data:image\/)/i.test(data.logoUrl)) &&
+          data.logoUrl !== config.logoUrl
+        ) {
+          patch.logoUrl = data.logoUrl;
+        }
+        if (data.primaryColor && /^#[0-9a-f]{6}$/i.test(data.primaryColor) && data.primaryColor !== config.primaryColor) {
+          patch.primaryColor = data.primaryColor;
+        }
+        if (data.accentColor && /^#[0-9a-f]{6}$/i.test(data.accentColor) && data.accentColor !== config.accentColor) {
+          patch.accentColor = data.accentColor;
         }
         if (Object.keys(patch).length > 0) {
           saveConfig(patch);
@@ -370,6 +424,10 @@ export function MobileLauncherApp({
       needsLinking,
       config.gasApiUrl,
       config.unitCode,
+      config.unitName,
+      config.logoUrl,
+      config.primaryColor,
+      config.accentColor,
       config.badgeMode,
       config.userEmail,
       config.userName,
@@ -380,7 +438,7 @@ export function MobileLauncherApp({
     ]
   );
 
-  // Escuchar clics desde el Service Worker (popup nativo del teléfono)
+  // Escuchar clics o ticks de sincronización desde el Service Worker
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onSwMessage = (ev: MessageEvent) => {
@@ -391,11 +449,13 @@ export function MobileLauncherApp({
           setPopupChallengeId(String(msg.challengeId));
           setDismissedPopupIds((prev) => ({ ...prev, [String(msg.challengeId)]: false }));
         }
+      } else if (msg.type === 'HCE_BACKGROUND_SYNC_TICK') {
+        fetchSummary(true);
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
-  }, []);
+  }, [fetchSummary]);
 
   useEffect(() => {
     fetchSummary(false);
@@ -404,14 +464,17 @@ export function MobileLauncherApp({
   }, [fetchSummary]);
 
   const badgeCount = summary ? summary.activeBadgeCount : 0;
+  const msgAlertCount = summary ? (summary.unreadMessages || 0) + (summary.activeAlertsCount || 0) : 0;
+  const hasHomeActivity = badgeCount > 0 || msgAlertCount > 0;
 
-  // Regenerar icono PNG dinámico y sincronizar Badging API + manifest
+  // Regenerar icono PNG dinámico (con punto rojo cuando hay mensajes o pacientes) y sincronizar Badging API + manifest
   useEffect(() => {
     let active = true;
     renderLauncherIconDataUrl({
       logoUrl: config.logoUrl,
       unitCode: config.unitCode,
       badgeCount,
+      hasDot: msgAlertCount > 0,
       showBadge: config.showBadge,
       size: 512,
       primaryColor: config.primaryColor,
@@ -420,14 +483,18 @@ export function MobileLauncherApp({
       .then((url) => {
         if (!active) return;
         setIconPreviewUrl(url);
-        updateDynamicHeadIcons(url, config.unitCode, config.showBadge ? badgeCount : 0);
+        updateDynamicHeadIcons(
+          url,
+          config.unitCode,
+          config.showBadge ? (badgeCount > 0 ? badgeCount : msgAlertCount > 0 ? 1 : 0) : 0
+        );
       })
       .catch(() => {
         if (active) setIconPreviewUrl(`${BASE_ASSET}pwa-512x512.png`);
       });
 
     updateDynamicManifestLink(config.unitCode, config.unitName, config.badgeMode, isStaticHost || hasGasApi);
-    syncNativeAppBadge(badgeCount, config.showBadge).then((ok) => {
+    syncNativeAppBadge(badgeCount > 0 ? badgeCount : (msgAlertCount > 0 ? 1 : 0), config.showBadge).then((ok) => {
       if (active) setBadgeApiSupported(ok);
     });
 
@@ -443,80 +510,38 @@ export function MobileLauncherApp({
     config.primaryColor,
     config.accentColor,
     badgeCount,
+    msgAlertCount,
+    isStaticHost,
+    hasGasApi,
   ]);
 
-  const handleDownloadIcon = async () => {
-    try {
-      const dataUrl = await renderLauncherIconDataUrl({
-        logoUrl: config.logoUrl,
-        unitCode: config.unitCode,
-        badgeCount,
-        showBadge: config.showBadge,
-        size: 512,
-        primaryColor: config.primaryColor,
-        accentColor: config.accentColor,
-      });
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `HCE-${config.unitCode}-icono.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } catch {
-      setLogoStatus('No se pudo exportar el ícono PNG.');
+  const handleToggleAutoLaunch = async () => {
+    const nextVal = !config.autoLaunchOnBoot;
+    saveConfig({ autoLaunchOnBoot: nextVal });
+    if (!nextVal) {
+      setBootSyncStatus('Sincronización automática en segundo plano desactivada.');
+      return;
     }
-  };
-
-  const handleLogoUpload = async (file: File | null) => {
-    if (!file) return;
-    setLogoStatus('Optimizando imagen a WebP...');
     try {
-      const result = await convertImageToWebP(file, {
-        maxDimension: 640,
-        quality: 0.88,
-      });
-      saveConfig({ logoUrl: result.dataUrl });
-      const savedPct = Math.max(0, Math.round(result.savedPercent));
-      setLogoStatus(
-        savedPct > 0
-          ? `Logo actualizado en WebP (${savedPct}% más liviano).`
-          : 'Logo actualizado correctamente.'
-      );
-    } catch (err) {
-      setLogoStatus(
-        err instanceof Error ? err.message : 'Formato de imagen no compatible.'
-      );
-    }
-  };
-
-  const handleCreateDemoDesktopRequest = async (origin: 'hospital' | 'external') => {
-    setCreatingDemo(true);
-    try {
-      const deviceInfo =
-        origin === 'hospital'
-          ? 'Estación Enfermería · Piso 2 (Chrome)'
-          : 'Computadora Portátil Externa (Firefox)';
-      const res = await fetch('/api/session/verify-challenge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userEmail: config.userEmail,
-          deviceInfo,
-          networkOrigin: origin,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        setDemoChallenge({
-          challengeId: data.challengeId,
-          code: data.code,
-          deviceInfo,
-        });
-        setSection('approvals');
-        await fetchSummary(true);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        const perm = await Notification.requestPermission();
+        setNotifPerm(perm);
       }
-    } finally {
-      setCreatingDemo(false);
+      if ('serviceWorker' in navigator) {
+        const reg = (await navigator.serviceWorker.ready) as ServiceWorkerRegistration & {
+          periodicSync?: {
+            register: (tag: string, options: { minInterval: number }) => Promise<void>;
+          };
+        };
+        if (reg && reg.periodicSync && typeof reg.periodicSync.register === 'function') {
+          await reg.periodicSync.register('hce-launcher-sync', { minInterval: 15 * 60 * 1000 });
+          setBootSyncStatus('Sincronización automática registrada en segundo plano.');
+          return;
+        }
+      }
+      setBootSyncStatus('Preferencia guardada. Sigue la guía inferior para habilitar el inicio automático en tu teléfono.');
+    } catch {
+      setBootSyncStatus('Preferencia guardada. Activa el permiso en los ajustes de batería/sistema de tu teléfono.');
     }
   };
 
@@ -558,9 +583,6 @@ export function MobileLauncherApp({
                 : 'Acceso bloqueado correctamente.',
           },
         }));
-        if (demoChallenge?.challengeId === challengeId) {
-          setDemoChallenge(null);
-        }
         if (popupChallengeId === challengeId) {
           setPopupChallengeId(null);
         }
@@ -609,6 +631,127 @@ export function MobileLauncherApp({
     }
   };
 
+  const postChatMessage = useCallback(
+    async (payload: {
+      channelId: string;
+      patientName: string;
+      body: string;
+      priority: 'normal' | 'urgent';
+    }) => {
+      const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+      const senderDisplay =
+        config.userName && !isEmailPrefixName(config.userName, config.userEmail)
+          ? config.userName
+          : config.userEmail;
+      const bodyObj = {
+        unit: config.unitCode,
+        channelId: payload.channelId,
+        patientName: payload.patientName,
+        body: payload.body,
+        priority: payload.priority,
+        senderName: senderDisplay,
+        email: config.userEmail,
+      };
+      const res = useGas
+        ? await fetch(config.gasApiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'sendMessage', ...bodyObj }),
+          })
+        : await fetch('/api/launcher/messages/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyObj),
+          });
+      const data = await parseSafeJsonResponse<{ ok: boolean; error?: string }>(res, useGas);
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'No se pudo enviar el mensaje.');
+      }
+      await fetchSummary(true);
+    },
+    [config.gasApiUrl, config.unitCode, config.userName, config.userEmail, fetchSummary]
+  );
+
+  // Lista de canales activos: Chat General + 1 chat por paciente ingresado + Directos
+  const chatChannels = useMemo(() => {
+    const patients = summary?.patientsPreview || [];
+    const msgs = summary?.messages || [];
+    const list: Array<{
+      id: string;
+      kind: 'general' | 'patient' | 'dm';
+      title: string;
+      subtitle: string;
+      count: number;
+    }> = [
+      {
+        id: 'general',
+        kind: 'general',
+        title: `Chat General ${config.unitCode}`,
+        subtitle: 'Equipo completo de la unidad',
+        count: msgs.filter((m) => (m.channelId || 'general') === 'general').length,
+      },
+    ];
+
+    patients.forEach((p) => {
+      list.push({
+        id: p.id,
+        kind: 'patient',
+        title: p.fullName || 'Paciente',
+        subtitle: p.bedCode,
+        count: msgs.filter((m) => m.channelId === p.id).length,
+      });
+    });
+
+    const seenDm = new Set<string>();
+    msgs.forEach((m) => {
+      if (m.channelId && m.channelId.startsWith('dm_') && !seenDm.has(m.channelId)) {
+        seenDm.add(m.channelId);
+        const cleanTitle = (m.patientName || '')
+          .replace(/^Mensaje directo\s*·\s*/i, '')
+          .trim() || m.senderName || 'Mensaje directo';
+        list.push({
+          id: m.channelId,
+          kind: 'dm',
+          title: cleanTitle,
+          subtitle: 'Mensaje directo',
+          count: msgs.filter((x) => x.channelId === m.channelId).length,
+        });
+      }
+    });
+
+    if (selectedStaffForDm) {
+      const dmId = makeDmChannelId(selectedStaffForDm);
+      if (!seenDm.has(dmId)) {
+        list.push({
+          id: dmId,
+          kind: 'dm',
+          title: selectedStaffForDm.name,
+          subtitle: selectedStaffForDm.role || 'Mensaje directo',
+          count: msgs.filter((x) => x.channelId === dmId).length,
+        });
+      }
+    }
+
+    return list;
+  }, [summary, config.unitCode, selectedStaffForDm]);
+
+  // Si un paciente egresa, volver automáticamente al Chat General
+  useEffect(() => {
+    if (!chatChannels.some((c) => c.id === activeChatId)) {
+      setActiveChatId('general');
+    }
+  }, [chatChannels, activeChatId]);
+
+  const activeChatObj = useMemo(
+    () => chatChannels.find((c) => c.id === activeChatId) || chatChannels[0],
+    [chatChannels, activeChatId]
+  );
+
+  const visibleChannelMessages = useMemo(() => {
+    const msgs = summary?.messages || [];
+    return msgs.filter((m) => (m.channelId || 'general') === activeChatId);
+  }, [summary, activeChatId]);
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = draftMsg.trim();
@@ -616,46 +759,55 @@ export function MobileLauncherApp({
     setSendingMsg(true);
     setMsgFeedback('');
     try {
-      const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
-      const res = useGas
-        ? await fetch(config.gasApiUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'sendMessage',
-              unit: config.unitCode,
-              body: clean,
-              priority: draftPriority,
-              senderName: config.userName,
-              email: config.userEmail,
-            }),
-          })
-        : await fetch('/api/launcher/messages/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              unit: config.unitCode,
-              body: clean,
-              priority: draftPriority,
-              senderName: config.userName,
-              email: config.userEmail,
-            }),
-          });
-      const data = await parseSafeJsonResponse<{ ok: boolean; error?: string }>(res, useGas);
-      if (!res.ok || !data.ok) {
-        setMsgFeedback(data.error || 'No se pudo enviar el mensaje.');
-        return;
-      }
+      const targetName =
+        activeChatObj.kind === 'patient'
+          ? `${activeChatObj.subtitle} · ${activeChatObj.title}`
+          : activeChatObj.kind === 'dm'
+          ? `Mensaje directo · ${activeChatObj.title}`
+          : `Canal General ${config.unitCode}`;
+      await postChatMessage({
+        channelId: activeChatId,
+        patientName: targetName,
+        body: clean,
+        priority: draftPriority,
+      });
       setDraftMsg('');
       setDraftPriority('normal');
-      setMsgFeedback('Mensaje enviado al equipo de la unidad.');
-      await fetchSummary(true);
+      setMsgFeedback(`Mensaje enviado a ${activeChatObj.title}.`);
     } catch (err) {
       setMsgFeedback(
         err instanceof Error ? err.message : 'Error de conexión al enviar el mensaje.'
       );
     } finally {
       setSendingMsg(false);
+    }
+  };
+
+  const handleSendDirectToDutyStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStaffForDm) return;
+    const clean = dmDraft.trim();
+    if (!clean) return;
+    setDmSending(true);
+    setDmFeedback('');
+    try {
+      const dmChannel = makeDmChannelId(selectedStaffForDm);
+      await postChatMessage({
+        channelId: dmChannel,
+        patientName: `Mensaje directo · ${selectedStaffForDm.name}`,
+        body: clean,
+        priority: dmPriority,
+      });
+      setDmDraft('');
+      setDmPriority('normal');
+      setDmFeedback(`Mensaje directo enviado a ${selectedStaffForDm.name}.`);
+      setActiveChatId(dmChannel);
+    } catch (err) {
+      setDmFeedback(
+        err instanceof Error ? err.message : 'No se pudo enviar el mensaje directo.'
+      );
+    } finally {
+      setDmSending(false);
     }
   };
 
@@ -692,6 +844,7 @@ export function MobileLauncherApp({
     }
     saveConfig({
       userEmail: cleanEmail,
+      userName: '',
       gasApiUrl: cleanApi ? safeHttpsUrl(cleanApi) : config.gasApiUrl,
     });
     setLinkFeedback('Vinculación guardada. Consultando datos de la unidad...');
@@ -712,23 +865,39 @@ export function MobileLauncherApp({
 
   const navItems = useMemo(
     () => [
-      { key: 'home' as LauncherSection, label: 'Inicio', icon: Home, count: 0 },
+      {
+        key: 'home' as LauncherSection,
+        label: 'Inicio',
+        icon: Home,
+        count: 0,
+        hasDot: hasHomeActivity,
+      },
       {
         key: 'approvals' as LauncherSection,
         label: 'Accesos',
         icon: ShieldCheck,
         count: summary?.pendingApprovalsCount || 0,
+        hasDot: false,
       },
       {
         key: 'messages' as LauncherSection,
         label: 'Mensajes',
         icon: MessageSquare,
         count: (summary?.unreadMessages || 0) + (summary?.activeAlertsCount || 0),
+        hasDot: false,
       },
-      { key: 'settings' as LauncherSection, label: 'Ajustes', icon: Settings, count: 0 },
+      { key: 'settings' as LauncherSection, label: 'Ajustes', icon: Settings, count: 0, hasDot: false },
     ],
-    [summary]
+    [summary, hasHomeActivity]
   );
+
+  const dutyStaffList = summary?.dutyStaff || [];
+  const displayedTrueName =
+    config.userName && !isEmailPrefixName(config.userName, config.userEmail)
+      ? config.userName
+      : summary?.resolvedName && !isEmailPrefixName(summary.resolvedName, config.userEmail)
+      ? summary.resolvedName
+      : '';
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -751,11 +920,13 @@ export function MobileLauncherApp({
             <img
               src={config.logoUrl}
               alt="HCE"
-              className="w-8 h-8 rounded-lg bg-white p-0.5 object-contain shrink-0"
+              draggable={false}
+              onContextMenu={(e) => e.preventDefault()}
+              className="w-8 h-8 rounded-lg bg-white p-0.5 object-contain shrink-0 pointer-events-none select-none no-img-callout"
             />
             <div className="min-w-0">
               <div className="font-display text-sm sm:text-base font-bold leading-tight truncate">
-                HCE {config.unitCode}
+                HCE · {config.unitCode}
               </div>
               <div className="text-[11px] text-sky-200 leading-tight truncate">
                 {config.unitName}
@@ -779,7 +950,12 @@ export function MobileLauncherApp({
                         : 'text-sky-100 hover:bg-white/10'
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
+                    <div className="relative">
+                      <Icon className="w-4 h-4" />
+                      {item.count === 0 && item.hasDot && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#DC2626] ring-2 ring-[#0B2D52]" />
+                      )}
+                    </div>
                     <span>{item.label}</span>
                     {item.count > 0 && (
                       <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
@@ -910,66 +1086,186 @@ export function MobileLauncherApp({
         {/* INICIO */}
         {section === 'home' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Tarjeta del ícono dinámico estilo Android/iOS */}
+            {/* Tarjeta del ícono encabezando el menú del personal interno según guardia del día */}
             <section className="lg:col-span-5 bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 flex flex-col items-center text-center shadow-sm">
-              <div className="w-full flex items-center justify-between text-xs text-slate-500 mb-4">
-                <span className="font-semibold text-slate-700">Vista previa en pantalla de inicio</span>
+              <div className="w-full flex items-center justify-end text-xs text-slate-500 mb-2">
                 <span className="tabular-nums font-medium">
-                  {config.badgeMode === 'doctor' ? 'Mis pacientes' : 'Total área'}
+                  {config.badgeMode === 'doctor' ? 'Mis pacientes' : `Total ${config.unitCode}`}
                 </span>
               </div>
 
-              <div className="bg-slate-100 rounded-3xl p-6 w-full flex flex-col items-center justify-center border border-slate-200/80">
-                <img
-                  src={iconPreviewUrl}
-                  alt={`Ícono HCE ${config.unitCode}`}
-                  className="w-28 h-28 sm:w-32 sm:h-32 rounded-[26px] shadow-xl object-cover"
-                />
-                <span className="mt-3 text-xs font-semibold text-slate-800">
-                  HCE {config.unitCode}
-                </span>
-                <span className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                  {config.showBadge
-                    ? badgeCount === 1
-                      ? '1 paciente activo en insignia'
-                      : `${badgeCount} pacientes activos en insignia`
-                    : 'Círculo rojo oculto'}
-                </span>
+              <div className="bg-slate-100 rounded-3xl p-5 w-full flex flex-col items-center justify-center border border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={() => setStaffMenuOpen((prev) => !prev)}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-expanded={staffMenuOpen}
+                  aria-label="Abrir menú de personal de guardia del día"
+                  className="no-img-callout relative rounded-[26px] focus:outline-none focus:ring-4 focus:ring-[#0D9488]/30 active:scale-[0.98] transition-transform"
+                >
+                  <img
+                    src={iconPreviewUrl}
+                    alt="HCE"
+                    draggable={false}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="w-28 h-28 sm:w-32 sm:h-32 rounded-[26px] shadow-xl object-cover pointer-events-none select-none no-img-callout"
+                  />
+                </button>
+                <span className="mt-3 text-sm font-display font-bold text-slate-900">HCE</span>
+                <button
+                  type="button"
+                  onClick={() => setStaffMenuOpen((prev) => !prev)}
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B2D52] hover:text-[#0D9488]"
+                >
+                  <span>Personal de guardia hoy ({dutyStaffList.length})</span>
+                  {staffMenuOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                {/* Menú del personal interno según esquema de guardia del día actual */}
+                {staffMenuOpen && (
+                  <div className="mt-4 w-full text-left border-t border-slate-200 pt-3 space-y-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
+                      <span>Guardia de hoy · {config.unitCode}</span>
+                      <span>Toca para mensaje directo</span>
+                    </div>
+
+                    {dutyStaffList.length > 0 ? (
+                      <ul className="space-y-1.5 max-h-60 overflow-y-auto pr-0.5">
+                        {dutyStaffList.map((member) => {
+                          const selected = selectedStaffForDm?.id === member.id;
+                          return (
+                            <li key={member.id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStaffForDm(selected ? null : member);
+                                  setDmFeedback('');
+                                }}
+                                className={`w-full min-h-[48px] px-3 py-2 rounded-xl border text-left transition-colors flex items-center justify-between gap-2 ${
+                                  selected
+                                    ? 'bg-[#0B2D52] border-[#0B2D52] text-white'
+                                    : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold truncate">{member.name}</div>
+                                  <div
+                                    className={`text-[11px] truncate flex items-center gap-1.5 ${
+                                      selected ? 'text-sky-200' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    <span>{member.role}</span>
+                                    <span>·</span>
+                                    <Clock className="w-3 h-3 shrink-0" />
+                                    <span>{member.timeRange}</span>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold shrink-0 px-2 py-0.5 rounded-md ${
+                                    selected
+                                      ? 'bg-[#0D9488] text-white'
+                                      : member.isOnDutyToday
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {member.isOnDutyToday ? 'En guardia' : 'Interno'}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <div className="rounded-xl bg-white border border-slate-200 p-3 text-xs text-slate-500 text-center">
+                        Sin personal registrado en la guardia de hoy.
+                      </div>
+                    )}
+
+                    {/* Compositor de mensaje directo al miembro seleccionado */}
+                    {selectedStaffForDm && (
+                      <form
+                        onSubmit={handleSendDirectToDutyStaff}
+                        className="mt-2 rounded-2xl bg-white border border-[#0D9488] p-3 space-y-2.5 shadow-sm"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#0B2D52] truncate">
+                            Mensaje directo a {selectedStaffForDm.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedStaffForDm(null)}
+                            className="text-[11px] font-semibold text-slate-400 hover:text-slate-700"
+                          >
+                            Cerrar
+                          </button>
+                        </div>
+                        <textarea
+                          rows={2}
+                          maxLength={600}
+                          value={dmDraft}
+                          onChange={(e) => setDmDraft(e.target.value)}
+                          placeholder={`Escribe para ${selectedStaffForDm.name}...`}
+                          className="w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDmPriority((prev) => (prev === 'normal' ? 'urgent' : 'normal'))
+                            }
+                            className={`min-h-[38px] px-3 rounded-xl text-[11px] font-bold border ${
+                              dmPriority === 'urgent'
+                                ? 'bg-[#DC2626] text-white border-[#DC2626]'
+                                : 'bg-slate-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {dmPriority === 'urgent' ? 'Urgente' : 'Normal'}
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={dmSending || !dmDraft.trim()}
+                            className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>{dmSending ? 'Enviando...' : 'Enviar directo'}</span>
+                          </button>
+                        </div>
+                        {dmFeedback && (
+                          <p className="text-[11px] font-semibold text-[#0D9488]">{dmFeedback}</p>
+                        )}
+                      </form>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="w-full mt-5 space-y-2.5">
                 <PWAInstallButton unitCode={config.unitCode} />
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleDownloadIcon}
-                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Descargar PNG</span>
-                  </button>
-                  <a
-                    href={TARGET_EXEC_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold flex items-center justify-center gap-1.5"
-                  >
-                    <span>Abrir portal</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                </div>
+                <a
+                  href={TARGET_EXEC_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] w-full px-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  <span>Abrir portal</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
               </div>
 
               <p className="mt-4 text-[11px] text-slate-500 leading-relaxed text-left w-full">
                 {badgeApiSupported
-                  ? 'Tu dispositivo admite el círculo numérico nativo sobre el ícono instalado.'
-                  : 'En iOS 16.4+ y navegadores compatibles el número rojo aparece en el ícono nativo. En Android sin soporte numérico, la insignia siempre se refleja aquí y en el ícono descargable.'}
+                  ? 'Tu dispositivo admite el indicador rojo nativo sobre el ícono instalado.'
+                  : 'El punto o círculo rojo aparece en el ícono cuando hay pacientes activos, alertas o mensajes nuevos.'}
               </p>
             </section>
 
-            {/* Resumen clínico y accesos rápidos */}
+            {/* Resumen clínico y lista de pacientes sin duplicados */}
             <div className="lg:col-span-7 space-y-5">
-              {/* Alertas pendientes de autorización en escritorio */}
               {summary && summary.pendingApprovalsCount > 0 && (
                 <button
                   type="button"
@@ -995,14 +1291,13 @@ export function MobileLauncherApp({
                 </button>
               )}
 
-              {/* Selector rápido de conteo */}
               <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm">
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <h2 className="font-display text-base font-bold text-slate-900">
                     Contador de la unidad
                   </h2>
-                  <span className="text-xs text-slate-500 truncate max-w-[190px]">
-                    {config.userName || config.userEmail || 'Sin vincular'}
+                  <span className="text-xs text-slate-500 truncate max-w-[200px]">
+                    {displayedTrueName || config.userEmail || 'Sin vincular'}
                   </span>
                 </div>
 
@@ -1059,14 +1354,14 @@ export function MobileLauncherApp({
                   </div>
                   <div>
                     <div className="text-lg font-display font-bold text-[#0D9488] tabular-nums">
-                      {(summary?.unreadMessages ?? 0) + (summary?.activeAlertsCount ?? 0)}
+                      {msgAlertCount}
                     </div>
                     <div className="text-[11px] text-slate-500">Avisos</div>
                   </div>
                 </div>
               </div>
 
-              {/* Lista resumida de pacientes del alcance seleccionado */}
+              {/* Pacientes ingresados en la unidad (sincronizado 1:1 con Icu_Beds del portal) */}
               <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
                 <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
                   <h3 className="font-display text-sm font-bold text-slate-900">
@@ -1083,7 +1378,7 @@ export function MobileLauncherApp({
                     {summary.patientsPreview.map((p) => (
                       <li
                         key={p.id}
-                        className="px-5 min-h-[56px] flex items-center justify-between gap-3"
+                        className="px-5 min-h-[60px] py-2 flex items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <span className="w-9 h-9 rounded-full bg-slate-100 text-[#0B2D52] text-xs font-bold flex items-center justify-center shrink-0">
@@ -1091,24 +1386,37 @@ export function MobileLauncherApp({
                           </span>
                           <div className="min-w-0">
                             <div className="text-sm font-bold text-slate-900 truncate">
-                              {p.bedCode}
+                              {p.bedCode} · {p.fullName}
                             </div>
                             <div className="text-xs text-slate-500">
                               {p.ventilated ? 'Soporte ventilatorio' : 'Sin ventilación invasiva'}
                             </div>
                           </div>
                         </div>
-                        <span
-                          className={`text-xs font-semibold shrink-0 ${
-                            p.severity === 'Crítico'
-                              ? 'text-red-700'
-                              : p.severity === 'Vigilancia'
-                              ? 'text-amber-700'
-                              : 'text-emerald-700'
-                          }`}
-                        >
-                          {p.severity}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-semibold ${
+                              p.severity === 'Crítico'
+                                ? 'text-red-700'
+                                : p.severity === 'Vigilancia'
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {p.severity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveChatId(p.id);
+                              setSection('messages');
+                            }}
+                            aria-label={`Abrir chat de ${p.fullName}`}
+                            className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] flex items-center justify-center"
+                          >
+                            <MessageSquare className="w-4 h-4" />
+                          </button>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -1124,183 +1432,136 @@ export function MobileLauncherApp({
           </div>
         )}
 
-        {/* ACCESOS DE ESCRITORIO */}
+        {/* ACCESOS DE ESCRITORIO (Sin sección de prueba/simulación) */}
         {section === 'approvals' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="lg:col-span-8 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-slate-900">
-                    Autenticación de computadoras de escritorio
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Aprueba o bloquea sesiones abiertas dentro o fuera de la red hospitalaria para
-                    evitar exposición de datos clínicos.
-                  </p>
-                </div>
-              </div>
-
-              {/* Tarjeta de ayuda cuando se genera una prueba desde esta misma pantalla */}
-              {demoChallenge && (
-                <div className="rounded-2xl bg-sky-50 border border-sky-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-bold text-[#0B2D52]">
-                      Prueba activa · Código mostrado en la pantalla del escritorio
-                    </div>
-                    <div className="text-xs text-slate-600 mt-0.5">{demoChallenge.deviceInfo}</div>
-                  </div>
-                  <div className="font-mono text-2xl font-extrabold tracking-[0.2em] text-[#0B2D52] tabular-nums">
-                    {demoChallenge.code}
-                  </div>
-                </div>
-              )}
-
-              {summary && summary.pendingApprovals.length > 0 ? (
-                <div className="space-y-4">
-                  {summary.pendingApprovals.map((item) => {
-                    const feedback = approvalFeedback[item.challengeId];
-                    const busy = respondingId === item.challengeId;
-                    const isExternal = item.networkLabel.toLowerCase().includes('externa');
-                    return (
-                      <article
-                        key={item.challengeId}
-                        className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="w-11 h-11 rounded-2xl bg-slate-100 text-[#0B2D52] flex items-center justify-center shrink-0">
-                            <Laptop className="w-5 h-5" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h3 className="text-sm font-bold text-slate-900">
-                              {item.deviceInfo}
-                            </h3>
-                            <p className="text-xs text-slate-600 mt-0.5 truncate">
-                              {item.userEmail}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs">
-                              <span
-                                className={`font-semibold ${
-                                  isExternal ? 'text-amber-700' : 'text-emerald-700'
-                                }`}
-                              >
-                                {item.networkLabel}
-                              </span>
-                              <span className="text-slate-400">•</span>
-                              <span className="text-slate-500 tabular-nums">
-                                Expira en {item.remainingSec} s
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor={`code-${item.challengeId}`}
-                            className="block text-xs font-semibold text-slate-700 mb-1.5"
-                          >
-                            Código de 6 dígitos mostrado en el escritorio
-                          </label>
-                          <input
-                            id={`code-${item.challengeId}`}
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={6}
-                            placeholder="000000"
-                            value={codeInputs[item.challengeId] || ''}
-                            onChange={(e) => {
-                              const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                              setCodeInputs((prev) => ({
-                                ...prev,
-                                [item.challengeId]: digits,
-                              }));
-                            }}
-                            className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-lg font-bold tracking-[0.25em] text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleDecision(item.challengeId, 'approve')}
-                            className="min-h-[48px] rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Sí, soy yo</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleDecision(item.challengeId, 'deny')}
-                            className="min-h-[48px] rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-sm font-bold flex items-center justify-center gap-2"
-                          >
-                            <XCircle className="w-4 h-4" />
-                            <span>No fui yo</span>
-                          </button>
-                        </div>
-
-                        {feedback && (
-                          <div
-                            className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${
-                              feedback.ok
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : 'bg-red-50 text-red-800 border border-red-200'
-                            }`}
-                          >
-                            {feedback.text}
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-2 shadow-sm">
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
-                    <ShieldCheck className="w-6 h-6" />
-                  </div>
-                  <h3 className="font-display text-sm font-bold text-slate-900">
-                    Sin solicitudes pendientes
-                  </h3>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Cuando una computadora de escritorio intente reabrir tu sesión después de un
-                    cierre por inactividad, aparecerá aquí para que la autorices.
-                  </p>
-                </div>
-              )}
+          <div className="max-w-3xl mx-auto space-y-4">
+            <div>
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Autenticación de computadoras de escritorio
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Aprueba o bloquea sesiones abiertas dentro o fuera de la red hospitalaria para
+                evitar exposición de datos clínicos.
+              </p>
             </div>
 
-            <aside className="lg:col-span-4 space-y-4">
-              <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
-                <h3 className="font-display text-sm font-bold text-slate-900">
-                  Probar flujo de autorización
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Genera una solicitud real para comprobar cómo se bloquea o autoriza una sesión
-                  en escritorio sin exponer la contraseña de Google.
-                </p>
-                <button
-                  type="button"
-                  disabled={creatingDemo}
-                  onClick={() => handleCreateDemoDesktopRequest('hospital')}
-                  className="min-h-[44px] w-full rounded-xl bg-[#0B2D52] hover:bg-[#071F3A] disabled:opacity-60 text-white text-xs font-bold"
-                >
-                  Simular red interna hospitalaria
-                </button>
-                <button
-                  type="button"
-                  disabled={creatingDemo}
-                  onClick={() => handleCreateDemoDesktopRequest('external')}
-                  className="min-h-[44px] w-full rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-900 text-xs font-bold"
-                >
-                  Simular acceso desde red externa
-                </button>
+            {summary && summary.pendingApprovals.length > 0 ? (
+              <div className="space-y-4">
+                {summary.pendingApprovals.map((item) => {
+                  const feedback = approvalFeedback[item.challengeId];
+                  const busy = respondingId === item.challengeId;
+                  const isExternal = item.networkLabel.toLowerCase().includes('externa');
+                  return (
+                    <article
+                      key={item.challengeId}
+                      className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-slate-100 text-[#0B2D52] flex items-center justify-center shrink-0">
+                          <Laptop className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-bold text-slate-900">
+                            {item.deviceInfo}
+                          </h3>
+                          <p className="text-xs text-slate-600 mt-0.5 truncate">
+                            {item.userEmail}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs">
+                            <span
+                              className={`font-semibold ${
+                                isExternal ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              {item.networkLabel}
+                            </span>
+                            <span className="text-slate-400">•</span>
+                            <span className="text-slate-500 tabular-nums">
+                              Expira en {item.remainingSec} s
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={`code-${item.challengeId}`}
+                          className="block text-xs font-semibold text-slate-700 mb-1.5"
+                        >
+                          Código de 6 dígitos mostrado en el escritorio
+                        </label>
+                        <input
+                          id={`code-${item.challengeId}`}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          placeholder="000000"
+                          value={codeInputs[item.challengeId] || ''}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                            setCodeInputs((prev) => ({
+                              ...prev,
+                              [item.challengeId]: digits,
+                            }));
+                          }}
+                          className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-lg font-bold tracking-[0.25em] text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleDecision(item.challengeId, 'approve')}
+                          className="min-h-[48px] rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Sí, soy yo</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleDecision(item.challengeId, 'deny')}
+                          className="min-h-[48px] rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-sm font-bold flex items-center justify-center gap-2"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>No fui yo</span>
+                        </button>
+                      </div>
+
+                      {feedback && (
+                        <div
+                          className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${
+                            feedback.ok
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-red-50 text-red-800 border border-red-200'
+                          }`}
+                        >
+                          {feedback.text}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
-            </aside>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-3xl p-8 text-center space-y-2 shadow-sm">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  Sin solicitudes pendientes
+                </h3>
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  Cuando una computadora de escritorio intente reabrir tu sesión después de un
+                  cierre por inactividad, aparecerá aquí para que la autorices.
+                </p>
+              </div>
+            )}
           </div>
         )}
 
-        {/* MENSAJERÍA Y ALERTAS */}
+        {/* MENSAJERÍA ORGANIZADA: CHAT GENERAL + CHATS POR PACIENTE ACTIVO + DIRECTOS */}
         {section === 'messages' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-8 space-y-4">
@@ -1346,19 +1607,90 @@ export function MobileLauncherApp({
                 </div>
               )}
 
-              {/* Mensajes de la unidad */}
-              <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
-                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+              {/* Selector de salas: General de la unidad + 1 por paciente ingresado */}
+              <div className="bg-white border border-slate-200 rounded-3xl p-4 shadow-sm space-y-3">
+                <div className="flex items-center justify-between">
                   <h2 className="font-display text-sm font-bold text-slate-900">
-                    Mensajería de {config.unitCode}
+                    Canales de mensajería ({config.unitCode})
                   </h2>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    {summary?.unreadMessages ?? 0} sin leer
+                  <span className="text-[11px] text-slate-500">
+                    Los chats de pacientes egresados se archivan automáticamente
                   </span>
                 </div>
-                {summary && summary.messages.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {chatChannels.map((ch) => {
+                    const isSelected = ch.id === activeChatId;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveChatId(ch.id);
+                          setMsgFeedback('');
+                        }}
+                        className={`min-h-[44px] px-3 py-1.5 rounded-2xl border text-left transition-colors flex items-center gap-2 ${
+                          isSelected
+                            ? 'bg-[#0B2D52] border-[#0B2D52] text-white'
+                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold leading-tight truncate max-w-[200px]">
+                            {ch.kind === 'patient'
+                              ? `${ch.subtitle} · ${ch.title}`
+                              : ch.kind === 'dm'
+                              ? `Directo · ${ch.title}`
+                              : ch.title}
+                          </div>
+                          <div
+                            className={`text-[10px] leading-tight truncate ${
+                              isSelected ? 'text-sky-200' : 'text-slate-500'
+                            }`}
+                          >
+                            {ch.kind === 'patient'
+                              ? 'Chat clínico del paciente'
+                              : ch.subtitle}
+                          </div>
+                        </div>
+                        {ch.count > 0 && (
+                          <span
+                            className={`min-w-[20px] h-[20px] px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums ${
+                              isSelected
+                                ? 'bg-[#0D9488] text-white'
+                                : 'bg-slate-200 text-slate-800'
+                            }`}
+                          >
+                            {ch.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Conversación del canal seleccionado */}
+              <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-bold text-slate-900 truncate">
+                      {activeChatObj.kind === 'patient'
+                        ? `${activeChatObj.subtitle} · ${activeChatObj.title}`
+                        : activeChatObj.title}
+                    </h2>
+                    <div className="text-[11px] text-slate-500">
+                      {activeChatObj.kind === 'patient'
+                        ? 'Historial clínico de este paciente mientras permanece en la unidad'
+                        : activeChatObj.subtitle}
+                    </div>
+                  </div>
+                  <span className="text-xs text-slate-500 tabular-nums shrink-0">
+                    {visibleChannelMessages.length} mensajes
+                  </span>
+                </div>
+                {visibleChannelMessages.length > 0 ? (
                   <ul className="divide-y divide-slate-100">
-                    {summary.messages.map((m) => (
+                    {visibleChannelMessages.map((m) => (
                       <li key={m.id} className="p-4 sm:px-5 space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -1391,26 +1723,36 @@ export function MobileLauncherApp({
                   </ul>
                 ) : (
                   <div className="p-6 text-center text-xs text-slate-500">
-                    Aún no hay mensajes registrados en esta unidad.
+                    Sin mensajes registrados aún en este chat.
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Enviar aviso rápido */}
+            {/* Enviar mensaje al canal seleccionado */}
             <form
               onSubmit={handleSendMessage}
               className="lg:col-span-4 bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3 h-fit"
             >
-              <h3 className="font-display text-sm font-bold text-slate-900">
-                Enviar mensaje a {config.unitCode}
-              </h3>
+              <div>
+                <h3 className="font-display text-sm font-bold text-slate-900">
+                  Escribir en:{' '}
+                  {activeChatObj.kind === 'patient'
+                    ? `${activeChatObj.subtitle} · ${activeChatObj.title}`
+                    : activeChatObj.title}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {activeChatObj.kind === 'patient'
+                    ? 'Se guarda vinculado al ingreso del paciente.'
+                    : 'Se guarda en la mensajería de la unidad.'}
+                </p>
+              </div>
               <textarea
                 rows={4}
                 maxLength={600}
                 value={draftMsg}
                 onChange={(e) => setDraftMsg(e.target.value)}
-                placeholder="Escribe una novedad de guardia o indicación breve..."
+                placeholder="Escribe una novedad clínica o indicación breve..."
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
               />
               <div className="grid grid-cols-2 gap-2">
@@ -1443,7 +1785,7 @@ export function MobileLauncherApp({
                 className="min-h-[48px] w-full rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
               >
                 <Send className="w-4 h-4" />
-                <span>{sendingMsg ? 'Enviando...' : 'Enviar aviso'}</span>
+                <span>{sendingMsg ? 'Enviando...' : 'Enviar mensaje'}</span>
               </button>
               {msgFeedback && (
                 <p className="text-xs font-medium text-slate-600">{msgFeedback}</p>
@@ -1452,119 +1794,47 @@ export function MobileLauncherApp({
           </div>
         )}
 
-        {/* CONFIGURACIÓN POR USUARIO */}
+        {/* AJUSTES (Solo perfil del médico autorizado + arranque automático + notificaciones + puente) */}
         {section === 'settings' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 space-y-5">
-              {/* Unidad */}
+              {/* Perfil del médico autorizado (sin presets externos, sin config de unidad) */}
               <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Unidad clínica y sigla del ícono
-                </h2>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                  {UNIT_PRESETS.map((preset) => (
-                    <button
-                      key={preset.code}
-                      type="button"
-                      onClick={() =>
-                        saveConfig({ unitCode: preset.code, unitName: preset.name })
-                      }
-                      className={`min-h-[44px] rounded-xl text-xs font-bold border transition-colors ${
-                        config.unitCode === preset.code
-                          ? 'bg-[#0B2D52] text-white border-[#0B2D52]'
-                          : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {preset.code}
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Sigla (máx. 4)
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={4}
-                      value={config.unitCode}
-                      onChange={(e) =>
-                        saveConfig({
-                          unitCode:
-                            e.target.value
-                              .toUpperCase()
-                              .replace(/[^A-Z0-9]/g, '')
-                              .slice(0, 4) || 'UTI',
-                        })
-                      }
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 font-display font-bold text-sm uppercase"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Nombre completo del área
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={60}
-                      value={config.unitName}
-                      onChange={(e) => saveConfig({ unitName: e.target.value })}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
-                    />
-                  </div>
-                </div>
-              </section>
-
-              {/* Usuario y contador */}
-              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Perfil del usuario y círculo rojo
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {STAFF_PRESETS.map((staff) => (
-                    <button
-                      key={staff.email}
-                      type="button"
-                      onClick={() =>
-                        saveConfig({ userEmail: staff.email, userName: staff.name })
-                      }
-                      className={`min-h-[48px] px-3 py-2 rounded-xl border text-left transition-colors ${
-                        config.userEmail === staff.email
-                          ? 'bg-[#0D9488]/10 border-[#0D9488] text-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="text-xs font-bold truncate">{staff.name}</div>
-                      <div className="text-[11px] text-slate-500 truncate">{staff.email}</div>
-                    </button>
-                  ))}
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Perfil del médico autorizado
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Sincronizado automáticamente con tu cuenta autorizada en el portal. La unidad y
+                    su logotipo solo los configura el administrador desde el portal web.
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Correo o usuario autorizado
+                      Correo electrónico autorizado
                     </label>
                     <input
-                      type="text"
+                      type="email"
                       value={config.userEmail}
-                      placeholder="greymolinaro@gmail.com"
+                      placeholder="tu.correo@gmail.com"
                       onChange={(e) => {
                         const val = e.target.value.trim().toLowerCase();
                         setLinkEmailDraft(val);
-                        saveConfig({ userEmail: val });
+                        saveConfig({ userEmail: val, userName: '' });
                       }}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Nombre del médico tratante
+                      Nombre completo del médico
                     </label>
                     <input
                       type="text"
-                      value={config.userName}
-                      placeholder="Se completa automático desde RBAC"
+                      value={displayedTrueName}
+                      placeholder="Nombre verdadero del profesional"
                       onChange={(e) => saveConfig({ userName: e.target.value })}
                       className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-slate-50 text-sm"
                     />
@@ -1574,10 +1844,10 @@ export function MobileLauncherApp({
                 <div className="flex items-center justify-between border-t border-slate-100 pt-3 gap-3">
                   <div>
                     <div className="text-sm font-semibold text-slate-900">
-                      Mostrar círculo rojo con número
+                      Mostrar indicador rojo en el ícono
                     </div>
                     <div className="text-xs text-slate-500">
-                      Activa el indicador estilo WhatsApp en el ícono y la insignia nativa
+                      Muestra el punto rojo o número cuando hay pacientes activos, alertas o mensajes
                     </div>
                   </div>
                   <button
@@ -1597,46 +1867,61 @@ export function MobileLauncherApp({
                   </button>
                 </div>
               </section>
+
+              {/* Arranque automático al iniciar el teléfono */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#0B2D52]/10 text-[#0B2D52] flex items-center justify-center shrink-0">
+                      <Power className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-base font-bold text-slate-900">
+                        Arranque automático al iniciar el teléfono
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        Mantiene la sincronización periódica en segundo plano y alertas activas al
+                        encender el equipo.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={config.autoLaunchOnBoot}
+                    onClick={handleToggleAutoLaunch}
+                    className={`min-h-[32px] w-12 rounded-full p-0.5 transition-colors shrink-0 ${
+                      config.autoLaunchOnBoot ? 'bg-[#0D9488]' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`block w-7 h-7 rounded-full bg-white shadow transition-transform ${
+                        config.autoLaunchOnBoot ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {bootSyncStatus && (
+                  <p className="text-xs font-semibold text-[#0B2D52]">{bootSyncStatus}</p>
+                )}
+
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700 space-y-1.5 leading-relaxed">
+                  <div>
+                    <strong>Android:</strong> Ve a <em>Ajustes → Aplicaciones → HCE (o Chrome)</em>{' '}
+                    y habilita <strong>Batería: Sin restricciones</strong> +{' '}
+                    <strong>Inicio automático / Segundo plano</strong>.
+                  </div>
+                  <div>
+                    <strong>iPhone (iOS):</strong> Activa <em>Actualización en segundo plano</em> y
+                    en la app <strong>Atajos (Shortcuts) → Automatización</strong> agrega abrir{' '}
+                    <strong>HCE</strong> automáticamente.
+                  </div>
+                </div>
+              </section>
             </div>
 
             <aside className="lg:col-span-5 space-y-5">
-              {/* Logo de la clínica */}
-              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  Logo de la clínica
-                </h2>
-                <div className="flex items-center gap-4">
-                  <img
-                    src={iconPreviewUrl}
-                    alt="Vista previa de ícono"
-                    className="w-20 h-20 rounded-2xl shadow-md shrink-0"
-                  />
-                  <div className="space-y-2 flex-1 min-w-0">
-                    <label className="min-h-[44px] w-full px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer">
-                      <Upload className="w-4 h-4" />
-                      <span>Subir logo (auto WebP)</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="sr-only"
-                        onChange={(e) => handleLogoUpload(e.target.files?.[0] || null)}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        saveConfig({ logoUrl: DEFAULT_LAUNCHER_CONFIG.logoUrl });
-                        setLogoStatus('Logo institucional restaurado.');
-                      }}
-                      className="min-h-[38px] w-full text-xs font-semibold text-slate-600 hover:text-slate-900"
-                    >
-                      Restaurar logo HCE
-                    </button>
-                  </div>
-                </div>
-                {logoStatus && <p className="text-xs text-slate-600">{logoStatus}</p>}
-              </section>
-
               {/* Notificaciones */}
               <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
                 <div className="flex items-center gap-2">
@@ -1736,16 +2021,6 @@ export function MobileLauncherApp({
                   </p>
                 </div>
               </div>
-              {demoChallenge?.challengeId === activePopup.challengeId && (
-                <div className="rounded-xl bg-sky-50 border border-sky-200 px-3 py-2 text-center">
-                  <div className="text-[11px] font-semibold text-[#0B2D52]">
-                    Código en pantalla de escritorio
-                  </div>
-                  <div className="font-mono text-2xl font-extrabold tracking-[0.2em] text-[#0B2D52]">
-                    {demoChallenge.code}
-                  </div>
-                </div>
-              )}
               <input
                 type="text"
                 inputMode="numeric"
@@ -1823,11 +2098,13 @@ export function MobileLauncherApp({
               >
                 <div className="relative">
                   <Icon className="w-[22px] h-[22px]" strokeWidth={active ? 2.4 : 1.9} />
-                  {item.count > 0 && (
+                  {item.count > 0 ? (
                     <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                       {item.count > 99 ? '99+' : item.count}
                     </span>
-                  )}
+                  ) : item.hasDot ? (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#DC2626] ring-2 ring-white" />
+                  ) : null}
                 </div>
                 <span className={`text-[10px] tracking-tight ${active ? 'font-bold' : 'font-medium'}`}>
                   {item.label}

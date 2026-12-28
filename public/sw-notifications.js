@@ -38,3 +38,15 @@ self.addEventListener('notificationclick', function (event) {
     })
   );
 });
+
+self.addEventListener('periodicsync', function (event) {
+  if (event.tag === 'hce-launcher-sync') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
+        clientList.forEach(function (client) {
+          client.postMessage({ type: 'HCE_BACKGROUND_SYNC_TICK' });
+        });
+      })
+    );
+  }
+});

@@ -2,6 +2,7 @@ export interface LauncherIconOptions {
   logoUrl: string;
   unitCode: string;
   badgeCount: number;
+  hasDot?: boolean;
   showBadge: boolean;
   size?: number;
   primaryColor?: string;
@@ -101,13 +102,13 @@ export async function renderLauncherIconDataUrl(opts: LauncherIconOptions): Prom
   ctx.textBaseline = 'middle';
   ctx.fillText(unit, size / 2, Math.round(size * (maskable ? 0.77 : 0.835)));
 
-  // Círculo rojo estilo WhatsApp con el número de pacientes
-  if (opts.showBadge && opts.badgeCount > 0 && !maskable) {
-    const label = opts.badgeCount > 99 ? '99+' : String(opts.badgeCount);
-    const badgeR = Math.round(size * 0.145);
+  // Punto rojo o círculo rojo estilo WhatsApp cuando hay pacientes o mensajes/avisos
+  if (opts.showBadge && !maskable && (opts.badgeCount > 0 || opts.hasDot)) {
+    const badgeR = Math.round(size * (opts.badgeCount > 0 ? 0.145 : 0.095));
+    const label = opts.badgeCount > 99 ? '99+' : (opts.badgeCount > 0 ? String(opts.badgeCount) : '');
     const pillW = label.length >= 3 ? Math.round(badgeR * 2.55) : badgeR * 2;
-    const badgeX = Math.round(size - badgeR - size * 0.035);
-    const badgeY = Math.round(badgeR + size * 0.035);
+    const badgeX = Math.round(size - badgeR - size * 0.04);
+    const badgeY = Math.round(badgeR + size * 0.04);
 
     // Halo de contraste blanco para máxima legibilidad sobre el fondo marino
     ctx.save();
@@ -123,11 +124,13 @@ export async function renderLauncherIconDataUrl(opts: LauncherIconOptions): Prom
     drawRoundRect(ctx, badgeX - pillW / 2, badgeY - badgeR, pillW, badgeR * 2, badgeR);
     ctx.fill();
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `800 ${Math.round(size * (label.length >= 3 ? 0.115 : 0.155))}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, badgeX, badgeY + Math.round(size * 0.008));
+    if (label) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `800 ${Math.round(size * (label.length >= 3 ? 0.115 : 0.155))}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, badgeX, badgeY + Math.round(size * 0.008));
+    }
   }
 
   return canvas.toDataURL('image/png');
@@ -170,9 +173,9 @@ export function updateDynamicHeadIcons(dataUrl: string, unitCode: string, badgeC
   }
   const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
   if (appleTitle) {
-    appleTitle.content = `HCE ${cleanUnit}`;
+    appleTitle.content = 'HCE';
   }
-  document.title = badgeCount > 0 ? `(${badgeCount}) HCE ${cleanUnit} · Móvil` : `HCE ${cleanUnit} · Móvil`;
+  document.title = badgeCount > 0 ? `(${badgeCount}) HCE · ${cleanUnit}` : `HCE · ${cleanUnit}`;
 }
 
 export function updateDynamicManifestLink(

@@ -13,21 +13,35 @@ export interface LauncherConfig {
   primaryColor: string;
   accentColor: string;
   notifyOnAuthRequest: boolean;
+  autoLaunchOnBoot: boolean;
   gasApiUrl: string;
 }
 
 export interface LauncherPatientPreview {
   id: string;
   bedCode: string;
+  fullName: string;
   initials: string;
   severity: 'Crítico' | 'Vigilancia' | 'Estable';
   ventilated: boolean;
+}
+
+export interface DutyStaffMember {
+  id: string;
+  name: string;
+  role: string;
+  shiftLabel: string;
+  timeRange: string;
+  email: string;
+  phone: string;
+  isOnDutyToday: boolean;
 }
 
 export interface LauncherMessage {
   id: string;
   unit: string;
   channelId: string;
+  patientName?: string;
   senderName: string;
   senderRole: string;
   body: string;
@@ -63,6 +77,11 @@ export interface LauncherSummaryResponse {
   code?: string;
   error?: string;
   unit: string;
+  unitName?: string;
+  centerName?: string;
+  logoUrl?: string;
+  primaryColor?: string;
+  accentColor?: string;
   mode: BadgeCountMode;
   email: string;
   resolvedEmail?: string;
@@ -79,6 +98,7 @@ export interface LauncherSummaryResponse {
   messages: LauncherMessage[];
   alerts: LauncherAlert[];
   pendingApprovals: PendingDesktopApproval[];
+  dutyStaff?: DutyStaffMember[];
   patientsPreview: LauncherPatientPreview[];
   serverTime: string;
 }
@@ -90,13 +110,6 @@ export const UNIT_PRESETS: Array<{ code: string; name: string }> = [
   { code: 'NEO', name: 'Neonatología' },
   { code: 'PED', name: 'Pediatría' },
   { code: 'COR', name: 'Unidad Coronaria' },
-];
-
-export const STAFF_PRESETS: Array<{ email: string; name: string; role: string }> = [
-  { email: 'hceumc@gmail.com', name: 'Jefatura Medicina Crítica HCE', role: 'admin' },
-  { email: 'avargas@hce.com.ve', name: 'Dr. Alejandro Vargas', role: 'doctor' },
-  { email: 'smendoza@hce.com.ve', name: 'Dra. Sofía Mendoza', role: 'doctor' },
-  { email: 'rquintero@hce.com.ve', name: 'Dr. Ricardo Quintero', role: 'doctor' },
 ];
 
 const BASE_ASSET =
@@ -115,5 +128,6 @@ export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
   primaryColor: '#0B2D52',
   accentColor: '#0D9488',
   notifyOnAuthRequest: true,
+  autoLaunchOnBoot: false,
   gasApiUrl: '',
 };
