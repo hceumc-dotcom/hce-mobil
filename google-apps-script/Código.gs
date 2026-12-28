@@ -709,10 +709,10 @@ function ensureDatabaseReady_(forceVerify) {
       },
       {
         name: TABS.MESSAGES,
-        headers: ['id', 'channelId', 'patientName', 'senderEmail', 'senderName', 'senderRole', 'body', 'priority', 'createdAt'],
+        headers: ['id', 'channelId', 'patientName', 'senderEmail', 'senderName', 'senderRole', 'body', 'priority', 'createdAt', 'messageType', 'audioUrl', 'durationSec'],
         rows: [
-          ['msg_1', 'general', 'Canal General del Área', CONFIG.BOOTSTRAP_ADMIN_EMAIL, 'Jefatura Médica', 'admin', 'Entrega de guardia completada. Camas 02 y 07 bajo soporte ventilatorio invasivo.', 'normal', new Date().toISOString()],
-          ['msg_2', 'pat_02', 'Carmen Teresa Salazar (UTI-02)', CONFIG.BOOTSTRAP_ADMIN_EMAIL, 'Jefatura Médica', 'admin', 'Titular norepinefrina para meta de PAM >= 65 mmHg y reevaluar gasometría en 2h.', 'urgent', new Date().toISOString()],
+          ['msg_1', 'general', 'Canal General del Área', CONFIG.BOOTSTRAP_ADMIN_EMAIL, 'Jefatura Médica', 'admin', 'Entrega de guardia completada. Camas 02 y 07 bajo soporte ventilatorio invasivo.', 'normal', new Date().toISOString(), 'text', '', ''],
+          ['msg_2', 'pat_02', 'Carmen Teresa Salazar (UTI-02)', CONFIG.BOOTSTRAP_ADMIN_EMAIL, 'Jefatura Médica', 'admin', 'Titular norepinefrina para meta de PAM >= 65 mmHg y reevaluar gasometría en 2h.', 'urgent', new Date().toISOString(), 'text', '', ''],
         ],
       },
       {
@@ -2295,11 +2295,240 @@ function parseTreatingDoctorsList_(rawJson, fallbackName) {
   return fb ? [{ name: fb, role: 'Médico Tratante', specialty: '', phone: '', email: '' }] : [];
 }
 
+function reconcilePatientsWithBeds_(rawPatients, bedsList, fallbackUnit) {
+  const patients = Array.isArray(rawPatients) ? rawPatients : [];
+  const beds = Array.isArray(bedsList) ? bedsList : [];
+  if (!beds.length) return patients;
+
+  const unit = String(fallbackUnit || 'UTI').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'UTI';
+  const bedKeyExists = {};
+  const occupiedBedByKey = {};
+
+  beds.forEach(function (b) {
+    const bKey = canonicalBedKeyMobile_(b.code || b.bedNumber || '', unit);
+    if (!bKey) return;
+    bedKeyExists[bKey] = true;
+    if (String(b.status || '').trim().toLowerCase() === 'occupied' && !occupiedBedByKey[bKey]) {
+      occupiedBedByKey[bKey] = b;
+    }
+  });
+
+  // Elegir un único paciente activo canónico por cada cama ocupada
+  const canonicalIdByBedKey = {};
+  Object.keys(occupiedBedByKey).forEach(function (bKey) {
+    const bed = occupiedBedByKey[bKey];
+    const bedPatId = String(bed.patientId || '').trim();
+    const candidates = patients.filter(function (p) {
+      const st = String(p.status || '').trim().toLowerCase();
+      const pKey = canonicalBedKeyMobile_(p.bedId || '', unit);
+      return (st === 'active' || st === 'activo') && pKey === bKey;
+    });
+    if (bedPatId) {
+      const exact = patients.find(function (p) { return String(p.id || '') === bedPatId; });
+      if (exact) {
+        canonicalIdByBedKey[bKey] = String(exact.id);
+        return;
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort(function (a, b) {
+        return new Date(b.admittedAt || 0).getTime() - new Date(a.admittedAt || 0).getTime();
+      });
+      canonicalIdByBedKey[bKey] = String(candidates[0].id || '');
+    }
+  });
+
+  const seenCanonicalIds = {};
+  return patients.map(function (p) {
+    const st = String(p.status || '').trim().toLowerCase();
+    const isAct = st === 'active' || st === 'activo' || (!st && !p.dischargedAt);
+    if (!isAct) return p;
+
+    const bKey = canonicalBedKeyMobile_(p.bedId || '', unit);
+    if (!bKey) return p;
+
+    // Si la cama existe en Icu_Beds y NO está ocupada, o si otro paciente es el titular canónico de esa cama,
+    // evitar que filas huérfanas o duplicadas aparezcan como activas en chats o estadísticas.
+    if (bedKeyExists[bKey]) {
+      const occBed = occupiedBedByKey[bKey];
+      const canonicalId = canonicalIdByBedKey[bKey] || '';
+      const pid = String(p.id || '');
+      if (!occBed || (canonicalId && pid !== canonicalId) || (seenCanonicalIds[bKey])) {
+        return Object.assign({}, p, {
+          status: 'discharged',
+          dischargeDestination: p.dischargeDestination || 'Sincronizado con Icu_Beds',
+        });
+      }
+      seenCanonicalIds[bKey] = true;
+    }
+    return Object.assign({}, p, { status: 'active' });
+  });
+}
+
+function getPresenceMap_() {
+  const sc = CacheService.getScriptCache();
+  try {
+    const cached = sc.get('hce_presence_map_v1');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) {}
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty('HCE_PRESENCE_MAP_JSON');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        try { sc.put('hce_presence_map_v1', raw, 1800); } catch (ce) {}
+        return parsed;
+      }
+    }
+  } catch (e) {}
+  return {};
+}
+
+function touchUserPresence_(email, explicitStatus) {
+  const cleanEmail = extractCleanEmail_(email);
+  if (!cleanEmail) return {};
+  const map = getPresenceMap_();
+  const prev = map[cleanEmail] && typeof map[cleanEmail] === 'object' ? map[cleanEmail] : {};
+  const nowIso = new Date().toISOString();
+  const validExplicit = explicitStatus === 'online' || explicitStatus === 'busy' || explicitStatus === 'dnd' || explicitStatus === 'offline';
+  let nextStatus = validExplicit ? explicitStatus : (prev.status && prev.status !== 'offline' ? prev.status : 'online');
+  if (!validExplicit && prev.status === 'dnd') nextStatus = 'dnd';
+  map[cleanEmail] = {
+    email: cleanEmail,
+    status: nextStatus,
+    lastSeenAt: nowIso,
+  };
+  // Podar entradas con >48h para mantener el mapa compacto
+  const cutoff = Date.now() - 48 * 3600 * 1000;
+  Object.keys(map).forEach(function (k) {
+    const ts = map[k] && map[k].lastSeenAt ? new Date(map[k].lastSeenAt).getTime() : 0;
+    if (ts && ts < cutoff) delete map[k];
+  });
+  const jsonStr = JSON.stringify(map);
+  try { CacheService.getScriptCache().put('hce_presence_map_v1', jsonStr, 1800); } catch (e) {}
+  // Guardar en Properties como máximo cada 30s para no saturar cuotas
+  try {
+    const lastPersist = Number(CacheService.getScriptCache().get('hce_presence_persist_ts') || 0);
+    if (validExplicit || !lastPersist || (Date.now() - lastPersist) > 30000) {
+      PropertiesService.getScriptProperties().setProperty('HCE_PRESENCE_MAP_JSON', jsonStr.slice(0, 8000));
+      CacheService.getScriptCache().put('hce_presence_persist_ts', String(Date.now()), 120);
+    }
+  } catch (e) {}
+  return map;
+}
+
+function resolveOnlineStateFromPresence_(email, presenceMap, isOnDuty) {
+  const cleanEmail = extractCleanEmail_(email);
+  const entry = cleanEmail && presenceMap ? presenceMap[cleanEmail] : null;
+  if (!entry || !entry.lastSeenAt) {
+    return {
+      onlineStatus: isOnDuty ? 'away' : 'offline',
+      lastSeenAt: '',
+    };
+  }
+  if (entry.status === 'offline') {
+    return { onlineStatus: 'offline', lastSeenAt: String(entry.lastSeenAt) };
+  }
+  const ageMs = Date.now() - new Date(entry.lastSeenAt).getTime();
+  if (ageMs <= 120000) {
+    return {
+      onlineStatus: entry.status === 'dnd' ? 'dnd' : (entry.status === 'busy' ? 'busy' : 'online'),
+      lastSeenAt: String(entry.lastSeenAt),
+    };
+  }
+  if (ageMs <= 900000 || isOnDuty) {
+    return { onlineStatus: 'away', lastSeenAt: String(entry.lastSeenAt) };
+  }
+  return { onlineStatus: 'offline', lastSeenAt: String(entry.lastSeenAt) };
+}
+
+function buildStaffRosterForChat_(presenceMap, dutyList) {
+  const staffRows = (function () { try { return readTabObjects_(TABS.STAFF) || []; } catch (e) { return []; } })();
+  const extRows = (function () { try { return readTabObjects_(TABS.INTERNAL_PHONES) || []; } catch (e) { return []; } })();
+  const contactsMap = buildContactsEmailLookupMap_();
+  const dutyByEmail = {};
+  (dutyList || []).forEach(function (d) {
+    if (d && d.email) dutyByEmail[String(d.email).toLowerCase()] = d;
+  });
+
+  const out = [];
+  const seenEmails = {};
+  staffRows.forEach(function (u, idx) {
+    if (!isAuthorizedStaffRecord_(u)) return;
+    const em = extractCleanEmail_(u.email);
+    if (!em || seenEmails[em]) return;
+    seenEmails[em] = true;
+    const realName = resolveTrueDisplayName_(em, u.displayName, contactsMap);
+    const duty = dutyByEmail[em] || null;
+    const normName = realName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const ext = extRows.find(function (ex) {
+      const cn = String(ex.contactName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return cn && normName && (cn.indexOf(normName) !== -1 || normName.indexOf(cn) !== -1);
+    });
+    const st = resolveOnlineStateFromPresence_(em, presenceMap, Boolean(duty && duty.isOnDutyToday));
+    out.push({
+      id: 'staff_' + idx,
+      name: realName,
+      email: em,
+      role: String((duty && duty.role) || u.specialty || u.role || 'Personal Clínico'),
+      phone: String((duty && duty.phone) || u.phone || (ext && ext.phone) || (ext && ext.extension) || ''),
+      isOnDutyToday: Boolean(duty && duty.isOnDutyToday),
+      timeRange: duty ? duty.timeRange : 'Disponible',
+      onlineStatus: st.onlineStatus,
+      lastSeenAt: st.lastSeenAt,
+    });
+  });
+
+  (dutyList || []).forEach(function (d) {
+    const em = extractCleanEmail_(d.email || '');
+    if (em && seenEmails[em]) return;
+    if (em) seenEmails[em] = true;
+    const st = resolveOnlineStateFromPresence_(em, presenceMap, Boolean(d.isOnDutyToday));
+    out.push({
+      id: d.id,
+      name: d.name,
+      email: em,
+      role: d.role,
+      phone: d.phone || '',
+      isOnDutyToday: Boolean(d.isOnDutyToday),
+      timeRange: d.timeRange || 'Guardia hoy',
+      onlineStatus: st.onlineStatus,
+      lastSeenAt: st.lastSeenAt,
+    });
+  });
+
+  return out;
+}
+
+function normalizeMessageRecordForClient_(m) {
+  const rawBody = String(m.body || '');
+  const msgTypeRaw = String(m.messageType || '').trim().toLowerCase();
+  const audioRaw = String(m.audioUrl || '').trim();
+  const durRaw = Number(m.durationSec || 0) || 0;
+  return {
+    id: String(m.id || ''),
+    channelId: String(m.channelId || 'general'),
+    patientName: String(m.patientName || ''),
+    senderEmail: String(m.senderEmail || '').trim().toLowerCase(),
+    senderName: String(m.senderName || 'Equipo Clínico'),
+    senderRole: String(m.senderRole || 'staff'),
+    body: rawBody,
+    priority: String(m.priority || 'normal') === 'urgent' ? 'urgent' : 'normal',
+    createdAt: String(m.createdAt || new Date().toISOString()),
+    messageType: (msgTypeRaw === 'voice' || audioRaw) ? 'voice' : 'text',
+    audioUrl: audioRaw,
+    durationSec: durRaw,
+  };
+}
+
 function getLiveSnapshotInternal_(user) {
   const cache = CacheService.getScriptCache();
   let cachedJson = null;
   try {
-    cachedJson = cache.get('hce_uti_snapshot_v4');
+    cachedJson = cache.get('hce_uti_snapshot_v5');
   } catch (e) {}
   let baseData = null;
 
@@ -2313,8 +2542,10 @@ function getLiveSnapshotInternal_(user) {
 
   if (!baseData) {
     const ageCfg = getAgeConfig_();
+    const brandingCfg = getBrandingConfig_();
+    const unitCodeForBeds = inferUnitCodeFromAreaName_(brandingCfg && brandingCfg.areaName);
     const bedsList = readTabObjects_(TABS.BEDS);
-    const rawPatients = readTabObjects_(TABS.PATIENTS).map(function (p) {
+    const rawPatientsAll = readTabObjects_(TABS.PATIENTS).map(function (p) {
       const cls = classifyPatientAgeServer_(p, ageCfg);
       const norm = normalizePatientNormativeFields_(p, cls.isPediatric);
       const historyNumber = String(p.historyNumber || p.documentId || p.id || '').trim();
@@ -2339,6 +2570,7 @@ function getLiveSnapshotInternal_(user) {
         treatingDoctors: treatingDoctors,
       });
     });
+    const rawPatients = reconcilePatientsWithBeds_(rawPatientsAll, bedsList, unitCodeForBeds);
     let normDocsList = [];
     try {
       normDocsList = readTabObjects_(TABS.NORMATIVA_DOCS).filter(function (d) {
@@ -2348,12 +2580,12 @@ function getLiveSnapshotInternal_(user) {
     baseData = {
       beds: bedsList,
       patients: rawPatients,
-      messages: readTabObjects_(TABS.MESSAGES).slice(-60),
+      messages: readTabObjects_(TABS.MESSAGES).slice(-120).map(normalizeMessageRecordForClient_),
       alerts: readTabObjects_(TABS.ALERTS).slice(-30).reverse(),
       telemetryBase: readTabObjects_(TABS.TELEMETRY),
       internalDirectory: readTabObjects_(TABS.INTERNAL_PHONES),
       financialAll: readTabObjects_(TABS.FINANCIAL),
-      branding: getBrandingConfig_(),
+      branding: brandingCfg,
       globalCenterBranding: getGlobalCenterBranding_(),
       areaLayout: getAreaLayout_(bedsList),
       areaSketch: getAreaSketch_(bedsList),
@@ -2364,9 +2596,17 @@ function getLiveSnapshotInternal_(user) {
       normativaDocs: normDocsList,
     };
     try {
-      cache.put('hce_uti_snapshot_v4', JSON.stringify(baseData), CONFIG.CACHE_TTL_SEC);
+      const ser = JSON.stringify(baseData);
+      if (ser.length < 95000) {
+        cache.put('hce_uti_snapshot_v5', ser, CONFIG.CACHE_TTL_SEC);
+      }
     } catch (e) {}
   }
+
+  let presenceMap = {};
+  try {
+    presenceMap = touchUserPresence_(user && user.email, null);
+  } catch (e) {}
 
   const telemetry = {};
   (baseData.telemetryBase || []).forEach(function (t) {
@@ -2447,6 +2687,8 @@ function getLiveSnapshotInternal_(user) {
     alerts: baseData.alerts,
     telemetry: telemetry,
     internalDirectory: baseData.internalDirectory || [],
+    staffContacts: buildStaffRosterForChat_(presenceMap, buildTodayDutyStaffList_(null, presenceMap)),
+    presenceMap: presenceMap,
     financialRecords: financialRecords,
     normativaConfig: (isAdmin || userCanAccessSection_(user, 'normativa')) ? (baseData.normativaConfig || getNormativaConfig_()) : getDefaultNormativaConfig_(),
     normativaDocs: (isAdmin || userCanAccessSection_(user, 'normativa')) ? (baseData.normativaDocs || []) : [],
@@ -2503,7 +2745,7 @@ function invalidateCache_() {
     CacheService.getScriptCache().removeAll([
       'hce_uti_snapshot_v1', 'hce_uti_admin_v1',
       'hce_uti_snapshot_v3', 'hce_uti_admin_v3',
-      'hce_uti_snapshot_v4', 'hce_uti_admin_v4',
+      'hce_uti_snapshot_v4', 'hce_uti_snapshot_v5', 'hce_uti_admin_v4',
       'hce_pg_cfg_v1', 'hce_acc_cfg_v1',
       ENCRYPTED_CONFIG_CACHE_KEY_,
     ]);
@@ -4334,21 +4576,69 @@ function updateFinancialStatus(id, newStatus) {
 // MÓDULO 6: CHAT CLÍNICO Y PUSH DE ALERTAS URGENTES
 // ============================================================================
 
-function sendCaseMessage(channelId, patientName, body, priority) {
+function appendMessageRowSafe_(msgObj) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = getOrRepairSheet_(TABS.MESSAGES);
+    const neededHeaders = ['id', 'channelId', 'patientName', 'senderEmail', 'senderName', 'senderRole', 'body', 'priority', 'createdAt', 'messageType', 'audioUrl', 'durationSec'];
+    let headers = sheet.getLastRow() >= 1
+      ? sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(function (h) { return String(h || '').trim(); })
+      : [];
+    if (!headers.length || !headers[0]) {
+      headers = neededHeaders.slice();
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    } else {
+      const missing = neededHeaders.filter(function (nh) { return headers.indexOf(nh) === -1; });
+      if (missing.length > 0) {
+        const startCol = headers.length + 1;
+        sheet.getRange(1, startCol, 1, missing.length).setValues([missing]);
+        headers = headers.concat(missing);
+      }
+    }
+    const row = headers.map(function (h) {
+      return msgObj[h] !== undefined && msgObj[h] !== null ? msgObj[h] : '';
+    });
+    sheet.appendRow(row);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function sendCaseMessage(channelId, patientName, body, priority, messageType, audioUrl, durationSec) {
   const user = requireClinicalUser_('chat');
-  appendRowLocked_(TABS.MESSAGES, [
-    'msg_' + Date.now(),
-    String(channelId || 'general').slice(0, 64),
-    String(patientName || 'Canal General UTI').slice(0, 120),
-    user.email,
-    user.displayName,
-    user.role,
-    String(body || '').trim().slice(0, 2000),
-    priority === 'urgent' ? 'urgent' : 'normal',
-    new Date().toISOString(),
-  ]);
+  const isVoice = String(messageType || '').toLowerCase() === 'voice' && Boolean(audioUrl);
+  const cleanAudio = isVoice ? String(audioUrl || '').trim().slice(0, 48000) : '';
+  const cleanDur = isVoice ? Math.max(1, Math.min(60, Math.round(Number(durationSec) || 1))) : 0;
+  const cleanBody = String(body || '').trim().slice(0, 2000) || (isVoice ? ('Nota de voz (' + cleanDur + ' s)') : '');
+  if (!cleanBody && !cleanAudio) {
+    throw new Error('Escribe un mensaje o graba una nota de voz antes de enviar.');
+  }
+  appendMessageRowSafe_({
+    id: 'msg_' + Date.now(),
+    channelId: String(channelId || 'general').slice(0, 80),
+    patientName: String(patientName || 'Canal General UTI').slice(0, 120),
+    senderEmail: user.email,
+    senderName: user.displayName,
+    senderRole: user.role,
+    body: cleanBody,
+    priority: priority === 'urgent' ? 'urgent' : 'normal',
+    createdAt: new Date().toISOString(),
+    messageType: isVoice ? 'voice' : 'text',
+    audioUrl: cleanAudio,
+    durationSec: isVoice ? cleanDur : '',
+  });
+  try { touchUserPresence_(user.email, null); } catch (e) {}
   invalidateCache_();
   return getLiveSnapshotInternal_(user);
+}
+
+function setUserPresenceStatus(status) {
+  const user = requireClinicalUser_('chat');
+  const cleanStatus = (status === 'online' || status === 'busy' || status === 'dnd' || status === 'offline') ? status : 'online';
+  const presenceMap = touchUserPresence_(user.email, cleanStatus);
+  return { ok: true, status: cleanStatus, presenceMap: presenceMap };
 }
 
 function broadcastUrgentAlert(alertType, bedCode, patientName, message) {
@@ -8448,7 +8738,7 @@ function resolveTrueDisplayName_(email, rawDisplayName, prebuiltLookup) {
   return rawName || cleanEmail.split('@')[0];
 }
 
-function buildTodayDutyStaffList_(calShiftsData) {
+function buildTodayDutyStaffList_(calShiftsData, presenceMapArg) {
   const tz = Session.getScriptTimeZone() || 'America/Caracas';
   const todayYmd = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   const shiftsSrc = (calShiftsData && Array.isArray(calShiftsData.shifts)) ? calShiftsData.shifts : [];
@@ -8479,6 +8769,29 @@ function buildTodayDutyStaffList_(calShiftsData) {
   const staffRows = (function () { try { return readTabObjects_(TABS.STAFF) || []; } catch (e) { return []; } })();
   const extRows = (function () { try { return readTabObjects_(TABS.INTERNAL_PHONES) || []; } catch (e) { return []; } })();
   const contactsMap = buildContactsEmailLookupMap_();
+  const matrixContactsRaw = (function () {
+    try {
+      const mc = readChunkedConfigJson_('MATRIX_CONTACTS_DIRECTORY_JSON');
+      return (mc && Array.isArray(mc.contacts)) ? mc.contacts : [];
+    } catch (e) { return []; }
+  })();
+  const presenceMap = presenceMapArg || getPresenceMap_();
+
+  const findPhoneFallback_ = function (em, nm) {
+    if (em) {
+      const byEm = matrixContactsRaw.find(function (c) { return c && c.email && emailsEquivalent_(c.email, em) && c.phone; });
+      if (byEm && byEm.phone) return String(byEm.phone);
+    }
+    if (nm) {
+      const byNm = matrixContactsRaw.find(function (c) {
+        if (!c || !c.name || !c.phone) return false;
+        const cn = String(c.name).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        return cn.indexOf(nm) !== -1 || nm.indexOf(cn) !== -1;
+      });
+      if (byNm && byNm.phone) return String(byNm.phone);
+    }
+    return '';
+  };
 
   const out = [];
   const seenKeys = {};
@@ -8522,6 +8835,14 @@ function buildTodayDutyStaffList_(calShiftsData) {
       }
     } catch (te) {}
 
+    const resolvedPhone = String(
+      (matchedStaff && matchedStaff.phone) ||
+      (matchedExt && (matchedExt.phone || matchedExt.extension)) ||
+      findPhoneFallback_(staffEmail, normTitle) ||
+      ''
+    );
+    const st = resolveOnlineStateFromPresence_(staffEmail, presenceMap, true);
+
     out.push({
       id: 'duty_' + (staffEmail ? staffEmail.replace(/[^a-z0-9]/g, '_') : ('ev_' + idx)),
       name: (matchedStaff && !isEmailPrefixPlaceholder_(matchedStaff.displayName, staffEmail))
@@ -8531,8 +8852,10 @@ function buildTodayDutyStaffList_(calShiftsData) {
       shiftLabel: 'Guardia de hoy',
       timeRange: timeRange,
       email: staffEmail,
-      phone: String((matchedStaff && matchedStaff.phone) || (matchedExt && matchedExt.phone) || (matchedExt && matchedExt.extension) || ''),
+      phone: resolvedPhone,
       isOnDutyToday: true,
+      onlineStatus: st.onlineStatus,
+      lastSeenAt: st.lastSeenAt,
     });
   });
 
@@ -8544,6 +8867,8 @@ function buildTodayDutyStaffList_(calShiftsData) {
       if (!em || seenKeys[em]) return;
       seenKeys[em] = true;
       const realNm = resolveTrueDisplayName_(em, u.displayName, contactsMap);
+      const normNm = realNm.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const st = resolveOnlineStateFromPresence_(em, presenceMap, false);
       out.push({
         id: 'duty_staff_' + idx,
         name: realNm,
@@ -8551,8 +8876,10 @@ function buildTodayDutyStaffList_(calShiftsData) {
         shiftLabel: 'Personal interno',
         timeRange: 'Disponible',
         email: em,
-        phone: String(u.phone || ''),
+        phone: String(u.phone || findPhoneFallback_(em, normNm) || ''),
         isOnDutyToday: false,
+        onlineStatus: st.onlineStatus,
+        lastSeenAt: st.lastSeenAt,
       });
     });
   }
@@ -8593,7 +8920,7 @@ function syncMobilePortalCache_(calShiftsData) {
   };
 
   const contactsMap = buildContactsEmailLookupMap_();
-  const dutyStaff = buildTodayDutyStaffList_(calShiftsData || null);
+  const dutyStaff = buildTodayDutyStaffList_(calShiftsData || null, getPresenceMap_());
   const nowIso = new Date().toISOString();
 
   const payloadByKey = {
@@ -8628,16 +8955,16 @@ function canonicalBedKeyMobile_(rawCode, fallbackUnit) {
   const raw = String(rawCode || '').trim().toUpperCase();
   if (!raw) return '';
   const unit = String(fallbackUnit || 'UTI').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'UTI';
-  const m = raw.match(/^(?:([A-Z]{2,6})[-\s_]*)?0*(\d+)$/);
+  const m = raw.match(/^(?:([A-Z]{2,6})[-\s_]*)?0*(\d+)(?:\s|$|-|\()/);
   if (m) {
     const pfx = m[1] || '';
     const num = String(parseInt(m[2], 10));
-    if (!pfx || pfx === 'CAMA' || pfx === 'BED' || pfx === 'CUB' || pfx === 'CUBICULO') {
+    if (!pfx || pfx === 'CAMA' || pfx === 'BED' || pfx === 'CUB' || pfx === 'CUBICULO' || pfx === 'CUBÍCULO') {
       return unit + '#' + num;
     }
     return pfx + '#' + num;
   }
-  const c = raw.match(/(?:CAMA|BED|CUBICULO|CUBÍCULO)[-\s_]*0*(\d+)/);
+  const c = raw.match(/(?:CAMA|BED|CUBICULO|CUBÍCULO|UTI|HOS|EME|NEO|PED|COR)[-\s_#]*0*(\d+)/);
   if (c) return unit + '#' + String(parseInt(c[1], 10));
   return raw.replace(/[^A-Z0-9]/g, '');
 }
@@ -8776,13 +9103,28 @@ function getLauncherSummaryPublic_(params) {
     return false;
   });
 
+  const presenceMap = (function () {
+    try {
+      const reqSt = String((params && params.presenceStatus) || '').trim().toLowerCase();
+      return touchUserPresence_(resolvedEmail, reqSt || null);
+    } catch (e) { return getPresenceMap_(); }
+  })();
+
   // Chats activos: Canal General + pacientes ingresados actuales + mensajes directos del usuario (egresados ocultos del móvil)
   const mySlug = resolvedEmail.replace(/[^a-z0-9]/g, '_');
+  const dmChannelsParticipated = {};
+  allMessages.forEach(function (m) {
+    const ch = String(m.channelId || '').trim();
+    if ((ch.indexOf('dm_') === 0 || ch.indexOf('dm2__') === 0) && m.senderEmail && emailsEquivalent_(m.senderEmail, resolvedEmail)) {
+      dmChannelsParticipated[ch] = true;
+    }
+  });
   const filteredMsgs = allMessages.filter(function (m) {
     const ch = String(m.channelId || 'general').trim() || 'general';
     if (ch === 'general') return true;
     if (activePatientIds[ch]) return true;
-    if (ch.indexOf('dm_') === 0) {
+    if (ch.indexOf('dm_') === 0 || ch.indexOf('dm2__') === 0) {
+      if (dmChannelsParticipated[ch]) return true;
       const senderMatch = m.senderEmail && emailsEquivalent_(m.senderEmail, resolvedEmail);
       const targetMatch = ch === ('dm_' + mySlug) || ch.indexOf(mySlug) !== -1;
       return Boolean(senderMatch || targetMatch);
@@ -8792,19 +9134,11 @@ function getLauncherSummaryPublic_(params) {
 
   const sortedMsgs = filteredMsgs.slice().sort(function (a, b) {
     return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-  }).slice(0, 60).map(function (m) {
-    return {
-      id: String(m.id || ''),
-      unit: unit,
-      channelId: String(m.channelId || 'general'),
-      patientName: String(m.patientName || ''),
-      senderName: String(m.senderName || 'Equipo Clínico'),
-      senderRole: String(m.senderRole || 'staff'),
-      body: String(m.body || ''),
-      priority: String(m.priority || 'normal') === 'urgent' ? 'urgent' : 'normal',
-      createdAt: String(m.createdAt || new Date().toISOString()),
-      isRead: false,
-    };
+  }).slice(0, 120).map(function (m) {
+    const normM = normalizeMessageRecordForClient_(m);
+    normM.unit = unit;
+    normM.isRead = false;
+    return normM;
   });
 
   const sortedAlerts = allAlerts.slice().sort(function (a, b) {
@@ -8827,13 +9161,19 @@ function getLauncherSummaryPublic_(params) {
     const shiftRow = syncRows.find(function (r) { return String(r.key || '') === 'today_shifts'; });
     if (shiftRow && shiftRow.valueJson) {
       const parsedShifts = JSON.parse(String(shiftRow.valueJson));
-      if (Array.isArray(parsedShifts)) dutyStaff = parsedShifts;
+      if (Array.isArray(parsedShifts)) {
+        dutyStaff = parsedShifts.map(function (d) {
+          const st = resolveOnlineStateFromPresence_(d.email || '', presenceMap, Boolean(d.isOnDutyToday));
+          return Object.assign({}, d, { onlineStatus: st.onlineStatus, lastSeenAt: st.lastSeenAt });
+        });
+      }
     }
   } catch (e) {}
   if (!dutyStaff.length) {
-    try { dutyStaff = buildTodayDutyStaffList_(null); } catch (e) {}
+    try { dutyStaff = buildTodayDutyStaffList_(null, presenceMap); } catch (e) {}
   }
 
+  const staffContacts = buildStaffRosterForChat_(presenceMap, dutyStaff);
   const pendingResp = getVerifyPendingPublic_(resolvedEmail);
   const chosenList = mode === 'doctor' ? doctorPatients : allPatients;
 
@@ -8863,9 +9203,17 @@ function getLauncherSummaryPublic_(params) {
     alerts: sortedAlerts,
     pendingApprovals: pendingResp.pending,
     dutyStaff: dutyStaff,
+    staffContacts: staffContacts,
     patientsPreview: chosenList.slice(0, 30).map(function (p) {
       const parts = String(p.fullName || 'P').trim().split(/\s+/);
       const initials = parts.slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('.') + '.';
+      const linkedFull = patById[String(p.id || '')] || {};
+      const trDocs = parseTreatingDoctorsList_(p.treatingDoctorsJson || linkedFull.treatingDoctorsJson, p.attendingDoctor || linkedFull.attendingDoctor);
+      const primaryDoc = trDocs && trDocs.length ? trDocs[0] : null;
+      const docMatch = staffContacts.find(function (sc) {
+        return (primaryDoc && primaryDoc.email && emailsEquivalent_(sc.email, primaryDoc.email)) ||
+          (p.attendingDoctor && sc.name && String(p.attendingDoctor).toLowerCase().indexOf(sc.name.toLowerCase()) !== -1);
+      });
       return {
         id: String(p.id || ''),
         bedCode: String(p.bedId || p.bedCode || 'Cama'),
@@ -8873,6 +9221,9 @@ function getLauncherSummaryPublic_(params) {
         initials: initials,
         severity: String(p.severity || 'Estable'),
         ventilated: String(p.ventilated || '').toLowerCase() === 'true' || p.ventilated === true,
+        attendingDoctor: String(p.attendingDoctor || (primaryDoc && primaryDoc.name) || ''),
+        doctorPhone: String((primaryDoc && primaryDoc.phone) || (docMatch && docMatch.phone) || ''),
+        companionPhone: String(linkedFull.companionPhone || ''),
       };
     }),
     serverTime: new Date().toISOString(),
@@ -8891,9 +9242,18 @@ function doPost(e) {
     if (action === 'launcherAck') {
       return buildJsonResponse_({ ok: true, id: String(body.id || ''), status: 'acknowledged' });
     }
+    if (action === 'presence') {
+      const rawEmail = String(body.email || '').trim().toLowerCase();
+      const st = String(body.status || 'online').trim().toLowerCase();
+      const map = touchUserPresence_(rawEmail, st);
+      return buildJsonResponse_({ ok: true, status: st, presenceMap: map });
+    }
     if (action === 'sendMessage') {
-      const text = String(body.body || '').trim().slice(0, 600);
-      if (!text) return buildJsonResponse_({ ok: false, error: 'Escribe un mensaje antes de enviar.' });
+      const isVoice = String(body.messageType || '').toLowerCase() === 'voice' && Boolean(body.audioUrl);
+      const audioUrl = isVoice ? String(body.audioUrl || '').trim().slice(0, 48000) : '';
+      const durationSec = isVoice ? Math.max(1, Math.min(60, Math.round(Number(body.durationSec) || 1))) : 0;
+      const text = String(body.body || '').trim().slice(0, 2000) || (isVoice ? ('Nota de voz (' + durationSec + ' s)') : '');
+      if (!text && !audioUrl) return buildJsonResponse_({ ok: false, error: 'Escribe un mensaje o graba una nota de voz antes de enviar.' });
       const channelId = String(body.channelId || 'general').trim().slice(0, 80) || 'general';
       const patientName = String(body.patientName || 'Canal General UTI').trim().slice(0, 120);
       const priority = String(body.priority || 'normal') === 'urgent' ? 'urgent' : 'normal';
@@ -8905,18 +9265,24 @@ function doPost(e) {
       }
       const senderName = resolveTrueDisplayName_(rawEmail, matched && matched.displayName);
       const msgId = 'msg_mob_' + Date.now();
-      appendRowLocked_(TABS.MESSAGES, [
-        msgId,
-        channelId,
-        patientName,
-        rawEmail,
-        senderName,
-        String((matched && matched.role) || 'doctor'),
-        text,
-        priority,
-        new Date().toISOString(),
-      ]);
-      return buildJsonResponse_({ ok: true, id: msgId });
+      const msgObj = {
+        id: msgId,
+        channelId: channelId,
+        patientName: patientName,
+        senderEmail: rawEmail,
+        senderName: senderName,
+        senderRole: String((matched && matched.role) || 'doctor'),
+        body: text,
+        priority: priority,
+        createdAt: new Date().toISOString(),
+        messageType: isVoice ? 'voice' : 'text',
+        audioUrl: audioUrl,
+        durationSec: isVoice ? durationSec : '',
+      };
+      appendMessageRowSafe_(msgObj);
+      try { touchUserPresence_(rawEmail, null); } catch (pe) {}
+      invalidateCache_();
+      return buildJsonResponse_({ ok: true, id: msgId, message: msgObj });
     }
     return buildJsonResponse_({ ok: false, error: 'Acción no soportada.' });
   } catch (err) {

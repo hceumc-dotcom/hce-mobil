@@ -17,6 +17,8 @@ export interface LauncherConfig {
   gasApiUrl: string;
 }
 
+export type OnlinePresenceStatus = 'online' | 'away' | 'busy' | 'dnd' | 'offline';
+
 export interface LauncherPatientPreview {
   id: string;
   bedCode: string;
@@ -24,6 +26,9 @@ export interface LauncherPatientPreview {
   initials: string;
   severity: 'Crítico' | 'Vigilancia' | 'Estable';
   ventilated: boolean;
+  attendingDoctor?: string;
+  doctorPhone?: string;
+  companionPhone?: string;
 }
 
 export interface DutyStaffMember {
@@ -35,6 +40,8 @@ export interface DutyStaffMember {
   email: string;
   phone: string;
   isOnDutyToday: boolean;
+  onlineStatus?: OnlinePresenceStatus;
+  lastSeenAt?: string;
 }
 
 export interface LauncherMessage {
@@ -42,12 +49,16 @@ export interface LauncherMessage {
   unit: string;
   channelId: string;
   patientName?: string;
+  senderEmail?: string;
   senderName: string;
   senderRole: string;
   body: string;
   priority: 'normal' | 'urgent';
   createdAt: string;
   isRead: boolean;
+  messageType?: 'text' | 'voice';
+  audioUrl?: string;
+  durationSec?: number;
 }
 
 export interface LauncherAlert {
@@ -99,6 +110,7 @@ export interface LauncherSummaryResponse {
   alerts: LauncherAlert[];
   pendingApprovals: PendingDesktopApproval[];
   dutyStaff?: DutyStaffMember[];
+  staffContacts?: DutyStaffMember[];
   patientsPreview: LauncherPatientPreview[];
   serverTime: string;
 }

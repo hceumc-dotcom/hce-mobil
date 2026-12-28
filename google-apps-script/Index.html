@@ -704,6 +704,25 @@
         clinicalDoctorSearch: '',
         selectedChannel: 'general',
         lastSeenMsgCount: 0,
+        icqPresence: (function () {
+          try {
+            var p = localStorage.getItem('hce_icq_presence_v1');
+            return (p === 'online' || p === 'away' || p === 'busy' || p === 'dnd' || p === 'offline') ? p : 'online';
+          } catch (e) { return 'online'; }
+        })(),
+        icqSoundMuted: (function () {
+          try { return localStorage.getItem('hce_icq_sounds_muted_v1') === '1'; } catch (e) { return false; }
+        })(),
+        icqSeenMsgIds: {},
+        icqMessagesInitialized: false,
+        icqOnlineEmails: {},
+        icqPresenceInitialized: false,
+        icqSelectedDmMeta: null,
+        voiceRecording: false,
+        voiceDraftUrl: '',
+        voiceDraftDuration: 0,
+        voiceElapsedSec: 0,
+        voiceError: '',
         slideIndex: 0,
         shiftMode: 'dia',
         shiftDate: todayYmd(),
@@ -2017,9 +2036,13 @@
               applyMenuAccess();
             }
             updateHud();
+            if (typeof handleIcqSnapshotSignals === 'function') {
+              handleIcqSnapshotSignals(snap);
+            }
             if (STATE.section === 'clinico' && STATE.clinicalTab === 'telemetria') {
               updateTelemetryNumbersOnly();
             } else if (STATE.section === 'chat') {
+              renderChatSidebarOnly();
               renderChatMessagesOnly();
             } else if (STATE.section === 'admin' && STATE.adminLogView === 'access') {
               renderAdminLogsTableOnly();
@@ -3727,7 +3750,9 @@
 
       function buildTratantesSubsectionHtml(canDir) {
         var snap = STATE.snapshot || {};
-        var pats = (snap.patients || []).filter(function (p) { return p.status === 'active'; });
+        var pats = (typeof getCanonicalActivePatients === 'function')
+          ? getCanonicalActivePatients(snap)
+          : (snap.patients || []).filter(function (p) { return p.status === 'active'; });
         var canClin = userCanAccess('clinico');
         if (!pats.length) {
           return '<div class="card"><h3 style="color:var(--navy);margin-bottom:6px;">2. Tratantes (por Paciente)</h3><p style="font-size:12px;color:var(--muted);">No hay pacientes activos registrados.</p></div>';
@@ -4670,7 +4695,9 @@
       }
 
       function renderClinical(view, snap) {
-        var pats = (snap.patients || []).filter(function (p) { return p.status === 'active'; });
+        var pats = (typeof getCanonicalActivePatients === 'function')
+          ? getCanonicalActivePatients(snap)
+          : (snap.patients || []).filter(function (p) { return p.status === 'active'; });
         var pat = pats.find(function (p) { return p.id === STATE.selectedPatientId; }) || pats[0];
         if (!pat) { view.innerHTML = '<div class="card">No hay pacientes activos.</div>'; return; }
         STATE.selectedPatientId = pat.id;
@@ -5005,61 +5032,799 @@
         STATE.waveAnim = requestAnimationFrame(tick);
       }
 
-      function renderChat(view, snap) {
+      var WEB_VOICE_MAX_SECONDS = 20;
+      var WEB_VOICE_MAX_DATA_URL = 48000;
+      var WEB_ICQ_AUDIO_CTX = null;
+      var WEB_VOICE_RECORDER = null;
+      var WEB_VOICE_CHUNKS = [];
+      var WEB_VOICE_TIMER = null;
+      var WEB_VOICE_STREAM = null;
+
+      function canonicalBedKeyWeb(rawBedCode, fallbackUnit) {
+        var clean = String(rawBedCode || '').trim().toUpperCase();
+        if (!clean) return '';
+        var unit = String(fallbackUnit || 'UTI').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'UTI';
+        var m = clean.match(/^(?:([A-Z]{2,8})[-\s_]*)?0*(\d+)(?:[-\s_]*[A-Z])?$/);
+        if (m) {
+          var rawPrefix = m[1] || '';
+          var num = String(parseInt(m[2], 10));
+          if (!rawPrefix || rawPrefix === 'CAMA' || rawPrefix === 'BED' || rawPrefix === 'CUB' || rawPrefix === 'CUBICULO' || rawPrefix === 'BOX') {
+            return unit + '#' + num;
+          }
+          return rawPrefix + '#' + num;
+        }
+        var c = clean.match(/(?:CAMA|BED|CUBICULO|CUBÍCULO|BOX)[-\s_]*0*(\d+)/);
+        if (c) return unit + '#' + String(parseInt(c[1], 10));
+        var d = clean.match(/(\d+)/);
+        if (d) return unit + '#' + String(parseInt(d[1], 10));
+        return clean.replace(/[^A-Z0-9]/g, '');
+      }
+
+      function getCanonicalActivePatients(snap) {
+        if (!snap) return [];
+        var raw = (snap.patients || []).filter(function (p) { return p && p.status === 'active'; });
+        var beds = snap.beds || [];
+        var fallbackUnit = (snap.branding && snap.branding.areaCode) ? snap.branding.areaCode : 'UTI';
+        if (!raw.length) return [];
+
+        var occupiedByBedKey = {};
+        var occupiedByPatId = {};
+        var hasOccupiedMeta = false;
+        for (var i = 0; i < beds.length; i++) {
+          var bed = beds[i];
+          if (!bed || String(bed.status || '').toLowerCase() !== 'occupied') continue;
+          var bk = canonicalBedKeyWeb(bed.code || bed.bedNumber || '', fallbackUnit);
+          var pid = String(bed.patientId || '').trim();
+          if (pid) {
+            hasOccupiedMeta = true;
+            occupiedByPatId[pid] = bed;
+            if (bk) occupiedByBedKey[bk] = bed;
+          } else if (bk && String(bed.patientName || '').trim()) {
+            hasOccupiedMeta = true;
+            occupiedByBedKey[bk] = bed;
+          }
+        }
+
+        // Priorizar filas que coinciden exactamente con el patientId asignado en Icu_Beds
+        var ordered = raw.slice().sort(function (a, b) {
+          var aExact = occupiedByPatId[String(a.id || '').trim()] ? 1 : 0;
+          var bExact = occupiedByPatId[String(b.id || '').trim()] ? 1 : 0;
+          if (aExact !== bExact) return bExact - aExact;
+          var ta = new Date(a.updatedAt || a.admissionDate || 0).getTime() || 0;
+          var tb = new Date(b.updatedAt || b.admissionDate || 0).getTime() || 0;
+          return tb - ta;
+        });
+
+        var seenBeds = {};
+        var seenIds = {};
+        var out = [];
+        for (var j = 0; j < ordered.length; j++) {
+          var p = ordered[j];
+          var idStr = String(p.id || '').trim();
+          var bKey = canonicalBedKeyWeb(p.bedId || p.bedCode || '', fallbackUnit);
+          if (hasOccupiedMeta && beds.length) {
+            var matchedBed = occupiedByPatId[idStr] || (bKey ? occupiedByBedKey[bKey] : null);
+            if (!matchedBed) continue;
+            var occPid = String(matchedBed.patientId || '').trim();
+            if (occPid && idStr && occPid !== idStr) continue;
+          }
+          if (bKey && seenBeds[bKey]) continue;
+          if (idStr && seenIds[idStr]) continue;
+          if (bKey) seenBeds[bKey] = true;
+          if (idStr) seenIds[idStr] = true;
+          out.push(p);
+        }
+
+        out.sort(function (a, b) {
+          var na = parseInt(String(a.bedId || '').replace(/\D/g, ''), 10) || 999;
+          var nb = parseInt(String(b.bedId || '').replace(/\D/g, ''), 10) || 999;
+          if (na !== nb) return na - nb;
+          return String(a.bedId || '').localeCompare(String(b.bedId || ''));
+        });
+        return out;
+      }
+
+      function icqFlowerSvg(status, size) {
+        var st = String(status || 'offline').toLowerCase();
+        var color = '#94A3B8';
+        var center = '#E2E8F0';
+        var title = 'Desconectado';
+        if (st === 'online') { color = '#22C55E'; center = '#FEF08A'; title = 'En línea'; }
+        else if (st === 'away') { color = '#F59E0B'; center = '#FFFFFF'; title = 'Ausente'; }
+        else if (st === 'busy') { color = '#EF4444'; center = '#FEE2E2'; title = 'Ocupado'; }
+        else if (st === 'dnd') { color = '#DC2626'; center = '#1E293B'; title = 'No molestar'; }
+        var px = size || 14;
+        return '<svg width="' + px + '" height="' + px + '" viewBox="0 0 24 24" style="vertical-align:middle;flex-shrink:0;" role="img" aria-label="' + title + '" title="' + title + '">' +
+          '<circle cx="12" cy="5.5" r="3.4" fill="' + color + '"/>' +
+          '<circle cx="17.8" cy="9" r="3.4" fill="' + color + '"/>' +
+          '<circle cx="17.8" cy="15.2" r="3.4" fill="' + color + '"/>' +
+          '<circle cx="12" cy="18.6" r="3.4" fill="' + color + '"/>' +
+          '<circle cx="6.2" cy="15.2" r="3.4" fill="' + color + '"/>' +
+          '<circle cx="6.2" cy="9" r="3.4" fill="' + color + '"/>' +
+          '<circle cx="12" cy="12" r="3.3" fill="' + center + '" stroke="#0F172A" stroke-width="0.6"/>' +
+        '</svg>';
+      }
+
+      function getWebIcqAudioCtx() {
+        try {
+          var AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return null;
+          if (!WEB_ICQ_AUDIO_CTX) WEB_ICQ_AUDIO_CTX = new AudioCtx();
+          if (WEB_ICQ_AUDIO_CTX.state === 'suspended') {
+            WEB_ICQ_AUDIO_CTX.resume().catch(function () {});
+          }
+          return WEB_ICQ_AUDIO_CTX;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function playWebIcqTone(ctx, freq, offset, dur, vol, type, freqEnd) {
+        var now = ctx.currentTime + offset;
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = type || 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        if (freqEnd && freqEnd !== freq) {
+          osc.frequency.exponentialRampToValueAtTime(freqEnd, now + dur);
+        }
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(vol, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
+      }
+
+      function playWebIcqSound(kind, force) {
+        if (!force && STATE.icqSoundMuted) return;
+        var ctx = getWebIcqAudioCtx();
+        if (!ctx) return;
+        try {
+          if (kind === 'incoming') {
+            playWebIcqTone(ctx, 560, 0.0, 0.11, 0.16, 'triangle', 690);
+            playWebIcqTone(ctx, 880, 0.13, 0.18, 0.18, 'triangle', 1020);
+          } else if (kind === 'outgoing') {
+            playWebIcqTone(ctx, 520, 0.0, 0.06, 0.09, 'sine', 740);
+          } else if (kind === 'online') {
+            playWebIcqTone(ctx, 660, 0.0, 0.08, 0.1, 'sine');
+            playWebIcqTone(ctx, 880, 0.09, 0.08, 0.1, 'sine');
+            playWebIcqTone(ctx, 1175, 0.18, 0.14, 0.11, 'sine');
+          } else if (kind === 'urgent') {
+            playWebIcqTone(ctx, 980, 0.0, 0.12, 0.2, 'square', 840);
+            playWebIcqTone(ctx, 980, 0.18, 0.12, 0.2, 'square', 840);
+            playWebIcqTone(ctx, 1180, 0.36, 0.22, 0.2, 'square', 960);
+          }
+        } catch (e) {}
+      }
+
+      function toggleWebIcqMute() {
+        STATE.icqSoundMuted = !STATE.icqSoundMuted;
+        try { localStorage.setItem('hce_icq_sounds_muted_v1', STATE.icqSoundMuted ? '1' : '0'); } catch (e) {}
+        if (!STATE.icqSoundMuted) playWebIcqSound('online', true);
+        var btn = document.getElementById('icq-mute-btn');
+        if (btn) {
+          btn.textContent = STATE.icqSoundMuted ? 'Tonos silenciados' : 'Tonos ICQ activos';
+          btn.style.background = STATE.icqSoundMuted ? '#F1F5F9' : '#ECFDF5';
+          btn.style.borderColor = STATE.icqSoundMuted ? '#CBD5E1' : '#A7F3D0';
+          btn.style.color = STATE.icqSoundMuted ? '#475569' : '#065F46';
+        }
+      }
+
+      function handleChangeWebPresence(nextStatus) {
+        STATE.icqPresence = nextStatus || 'online';
+        try { localStorage.setItem('hce_icq_presence_v1', STATE.icqPresence); } catch (e) {}
+        if (STATE.icqPresence === 'online') playWebIcqSound('online');
+        var flw = document.getElementById('icq-my-flower');
+        if (flw) flw.innerHTML = icqFlowerSvg(STATE.icqPresence, 18);
+        google.script.run.withSuccessHandler(function () {}).setUserPresenceStatus(STATE.icqPresence);
+      }
+
+      function normalizeWaDigitsWeb(rawPhone) {
+        var digits = String(rawPhone || '').replace(/\D/g, '');
+        if (!digits) return '';
+        if (digits.length === 11 && digits.charAt(0) === '0') return '58' + digits.slice(1);
+        if (digits.length === 10 && digits.charAt(0) === '4') return '58' + digits;
+        return digits;
+      }
+
+      function buildTelUrlWeb(rawPhone) {
+        var clean = String(rawPhone || '').replace(/[^\d+]/g, '');
+        return clean ? ('tel:' + clean) : '';
+      }
+
+      function buildWhatsAppUrlWeb(rawPhone, prefill) {
+        var digits = normalizeWaDigitsWeb(rawPhone);
+        if (!digits) return '';
+        return 'https://wa.me/' + digits + (prefill ? ('?text=' + encodeURIComponent(prefill)) : '');
+      }
+
+      function isDmChannelWeb(chId) {
+        var s = String(chId || '');
+        return s.indexOf('dm2__') === 0 || s.indexOf('dm_') === 0;
+      }
+
+      function makeSymmetricDmIdWeb(emailA, emailBOrFallback) {
+        function slug(v) {
+          return String(v || '').trim().toLowerCase()
+            .replace(/[^a-z0-9]/g, '_')
+            .replace(/_+/g, '_')
+            .replace(/^_|_$/g, '')
+            .slice(0, 32);
+        }
+        var a = slug(emailA);
+        var b = slug(emailBOrFallback);
+        if (!a || !b) return 'dm_' + (b || a || 'equipo').slice(0, 60);
+        var pair = [a, b].sort();
+        return 'dm2__' + pair[0] + '__' + pair[1];
+      }
+
+      function formatVoiceDurWeb(sec) {
+        var s = Math.max(0, Math.round(sec || 0));
+        var mm = Math.floor(s / 60);
+        var ss = s % 60;
+        return mm + ':' + (ss < 10 ? '0' : '') + ss;
+      }
+
+      function isOwnMessageWeb(m) {
+        var u = STATE.user || {};
+        var myEmail = String(u.email || '').trim().toLowerCase();
+        var sEmail = String(m.senderEmail || '').trim().toLowerCase();
+        if (myEmail && sEmail && myEmail === sEmail) return true;
+        var myName = String(u.name || '').trim().toLowerCase();
+        var sName = String(m.senderName || '').trim().toLowerCase();
+        if (myName && sName && myName === sName) return true;
+        return false;
+      }
+
+      function handleIcqSnapshotSignals(snap) {
+        if (!snap) return;
+        var msgs = snap.messages || [];
+        var seenNext = {};
+        var hasNewUrg = false;
+        var hasNewReg = false;
+        for (var i = 0; i < msgs.length; i++) {
+          var m = msgs[i];
+          var mid = String(m.id || '');
+          if (!mid) continue;
+          seenNext[mid] = true;
+          if (STATE.icqMessagesInitialized && !STATE.icqSeenMsgIds[mid] && !isOwnMessageWeb(m)) {
+            if (m.priority === 'urgent') hasNewUrg = true;
+            else hasNewReg = true;
+          }
+        }
+        if (hasNewUrg) playWebIcqSound('urgent');
+        else if (hasNewReg) playWebIcqSound('incoming');
+        STATE.icqSeenMsgIds = seenNext;
+        STATE.icqMessagesInitialized = true;
+
+        var myEmail = String((STATE.user && STATE.user.email) || '').trim().toLowerCase();
+        var roster = snap.staffContacts || [];
+        var onlineNext = {};
+        var someoneOnline = false;
+        for (var j = 0; j < roster.length; j++) {
+          var c = roster[j];
+          var key = String(c.email || c.name || '').trim().toLowerCase();
+          if (!key || key === myEmail) continue;
+          if (c.onlineStatus === 'online') {
+            onlineNext[key] = true;
+            if (STATE.icqPresenceInitialized && !STATE.icqOnlineEmails[key]) {
+              someoneOnline = true;
+            }
+          }
+        }
+        if (someoneOnline) playWebIcqSound('online');
+        STATE.icqOnlineEmails = onlineNext;
+        STATE.icqPresenceInitialized = true;
+      }
+
+      function buildWebChatRoster(snap) {
+        var map = {};
+        var out = [];
+        var sources = [];
+        if (snap && Array.isArray(snap.staffContacts)) sources = sources.concat(snap.staffContacts);
+        if (Array.isArray(STATE.directoryContacts)) {
+          for (var d = 0; d < STATE.directoryContacts.length; d++) {
+            var dc = STATE.directoryContacts[d];
+            if (!dc) continue;
+            sources.push({
+              id: dc.id || dc.email || dc.name,
+              name: dc.name || dc.fullName || '',
+              role: dc.role || dc.specialty || 'Equipo clínico',
+              email: dc.email || '',
+              phone: dc.phone || dc.mobile || '',
+              onlineStatus: (snap && snap.presenceMap && dc.email && snap.presenceMap[String(dc.email).toLowerCase()])
+                ? snap.presenceMap[String(dc.email).toLowerCase()].status
+                : 'offline'
+            });
+          }
+        }
+        for (var i = 0; i < sources.length; i++) {
+          var s = sources[i];
+          if (!s || !s.name) continue;
+          var key = String(s.email || s.name).trim().toLowerCase();
+          if (!key) continue;
+          if (!map[key]) {
+            var entry = {
+              id: s.id || key,
+              name: s.name,
+              role: s.role || 'Equipo clínico',
+              email: s.email || '',
+              phone: s.phone || '',
+              onlineStatus: s.onlineStatus || 'offline'
+            };
+            map[key] = entry;
+            out.push(entry);
+          } else {
+            if (!map[key].phone && s.phone) map[key].phone = s.phone;
+            if (!map[key].email && s.email) map[key].email = s.email;
+            if (s.onlineStatus === 'online') map[key].onlineStatus = 'online';
+          }
+        }
+        out.sort(function (a, b) {
+          var rankA = a.onlineStatus === 'online' ? 0 : (a.onlineStatus === 'away' ? 1 : 2);
+          var rankB = b.onlineStatus === 'online' ? 0 : (b.onlineStatus === 'away' ? 1 : 2);
+          if (rankA !== rankB) return rankA - rankB;
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        return out;
+      }
+
+      function buildWebChatChannels(snap) {
         var b = getActiveBranding();
-        var pats = (snap.patients || []).filter(function (p) { return p.status === 'active'; });
-        var channels = [{ id: 'general', label: 'Canal General · ' + b.areaName }].concat(pats.map(function (p) {
-          return { id: p.id, label: p.bedId + ' · ' + p.fullName };
-        }));
-        var chanOpts = channels.map(function (c) {
-          return '<option value="' + esc(c.id) + '"' + (c.id === STATE.selectedChannel ? ' selected' : '') + '>' + esc(c.label) + '</option>';
-        }).join('');
+        var pats = getCanonicalActivePatients(snap);
+        var msgs = (snap && snap.messages) || [];
+        var roster = buildWebChatRoster(snap);
+        var myEmail = String((STATE.user && STATE.user.email) || '').trim().toLowerCase();
+
+        function countFor(cid) {
+          var n = 0;
+          for (var k = 0; k < msgs.length; k++) {
+            if (String(msgs[k].channelId || 'general') === cid) n++;
+          }
+          return n;
+        }
+
+        var general = [{
+          id: 'general',
+          kind: 'general',
+          title: 'Canal General · ' + b.areaName,
+          subtitle: 'Equipo completo',
+          count: countFor('general'),
+          phone: '',
+          onlineStatus: 'online'
+        }];
+
+        var patientChans = pats.map(function (p) {
+          var docPhone = '';
+          if (Array.isArray(p.treatingDoctors) && p.treatingDoctors.length) {
+            docPhone = p.treatingDoctors[0].phone || '';
+          }
+          var pPhone = docPhone || p.companionPhone || p.contactPhone || '';
+          return {
+            id: p.id,
+            kind: 'patient',
+            title: (p.bedId || 'Cama') + ' · ' + (p.fullName || 'Paciente'),
+            subtitle: p.attendingDoctor || 'Chat del paciente',
+            count: countFor(p.id),
+            phone: pPhone,
+            onlineStatus: 'online'
+          };
+        });
+
+        function findDmContact(chId, sampleMsg) {
+          for (var r = 0; r < roster.length; r++) {
+            var c = roster[r];
+            var symId = makeSymmetricDmIdWeb(myEmail, c.email || c.name || c.id);
+            if (symId === chId) return c;
+            var leg = 'dm_' + String(c.email || c.name || c.id || '').toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 60);
+            if (leg === chId) return c;
+          }
+          if (sampleMsg && sampleMsg.senderEmail && String(sampleMsg.senderEmail).toLowerCase() !== myEmail) {
+            for (var r2 = 0; r2 < roster.length; r2++) {
+              if (roster[r2].email && roster[r2].email.toLowerCase() === String(sampleMsg.senderEmail).toLowerCase()) {
+                return roster[r2];
+              }
+            }
+          }
+          return null;
+        }
+
+        var seenDm = {};
+        var dmChans = [];
+        for (var i = 0; i < msgs.length; i++) {
+          var m = msgs[i];
+          var cid = String(m.channelId || '');
+          if (!isDmChannelWeb(cid) || seenDm[cid]) continue;
+          seenDm[cid] = true;
+          var contact = findDmContact(cid, m);
+          var rawTitle = String(m.patientName || '').replace(/^Mensaje directo\s*·\s*/i, '').trim();
+          var title = (contact && contact.name) || rawTitle || m.senderName || 'Mensaje directo';
+          dmChans.push({
+            id: cid,
+            kind: 'dm',
+            title: title,
+            subtitle: (contact && contact.role) || 'Chat directo móvil/web',
+            count: countFor(cid),
+            phone: (contact && contact.phone) || '',
+            onlineStatus: (contact && contact.onlineStatus) || 'offline'
+          });
+        }
+
+        if (STATE.icqSelectedDmMeta && STATE.icqSelectedDmMeta.id && !seenDm[STATE.icqSelectedDmMeta.id]) {
+          dmChans.push({
+            id: STATE.icqSelectedDmMeta.id,
+            kind: 'dm',
+            title: STATE.icqSelectedDmMeta.name || 'Directo',
+            subtitle: STATE.icqSelectedDmMeta.role || 'Chat directo móvil/web',
+            count: countFor(STATE.icqSelectedDmMeta.id),
+            phone: STATE.icqSelectedDmMeta.phone || '',
+            onlineStatus: STATE.icqSelectedDmMeta.onlineStatus || 'offline'
+          });
+        }
+
+        return {
+          general: general,
+          patients: patientChans,
+          dms: dmChans,
+          all: general.concat(patientChans).concat(dmChans),
+          roster: roster
+        };
+      }
+
+      function selectWebChatChannel(encId) {
+        STATE.selectedChannel = decodeURIComponent(encId);
+        renderChatSidebarOnly();
+        renderChatMessagesOnly();
+      }
+
+      function openWebDirectChat(encEmail, encName, encRole, encPhone, encStatus) {
+        var email = decodeURIComponent(encEmail || '');
+        var name = decodeURIComponent(encName || '');
+        var role = decodeURIComponent(encRole || '');
+        var phone = decodeURIComponent(encPhone || '');
+        var status = decodeURIComponent(encStatus || 'offline');
+        var myEmail = String((STATE.user && STATE.user.email) || '').trim().toLowerCase();
+        var dmId = makeSymmetricDmIdWeb(myEmail, email || name);
+        STATE.icqSelectedDmMeta = { id: dmId, email: email, name: name, role: role, phone: phone, onlineStatus: status };
+        STATE.selectedChannel = dmId;
+        renderChatSidebarOnly();
+        renderChatMessagesOnly();
+      }
+
+      function renderChatSidebarOnly() {
+        var snap = STATE.snapshot;
+        var box = document.getElementById('icq-sidebar-list');
+        if (!box || !snap) return;
+        var data = buildWebChatChannels(snap);
+
+        function renderChanBtn(c) {
+          var active = c.id === STATE.selectedChannel;
+          var encId = encodeURIComponent(String(c.id || ''));
+          return '<button type="button" onclick="selectWebChatChannel(&#39;' + encId + '&#39;)" style="width:100%;text-align:left;padding:7px 9px;border-radius:8px;border:1px solid ' + (active ? '#0B2D52' : '#E2E8F0') + ';background:' + (active ? '#0B2D52' : '#FFFFFF') + ';color:' + (active ? '#FFFFFF' : '#0F172A') + ';display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;margin-bottom:4px;">' +
+            '<div style="min-width:0;display:flex;align-items:center;gap:6px;">' +
+              (c.kind === 'dm' ? icqFlowerSvg(c.onlineStatus, 13) : '') +
+              '<div style="min-width:0;">' +
+                '<div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(c.title) + '</div>' +
+                '<div style="font-size:10px;opacity:' + (active ? '0.8' : '0.65') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(c.subtitle) + '</div>' +
+              '</div>' +
+            '</div>' +
+            (c.count > 0 ? '<span style="min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:' + (active ? '#0D9488' : '#E2E8F0') + ';color:' + (active ? '#fff' : '#0F172A') + ';font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">' + c.count + '</span>' : '') +
+          '</button>';
+        }
+
+        var html = '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:2px 0 4px;">Unidad</div>';
+        html += data.general.map(renderChanBtn).join('');
+
+        html += '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:10px 0 4px;">Pacientes Activos (' + data.patients.length + ')</div>';
+        html += data.patients.length
+          ? data.patients.map(renderChanBtn).join('')
+          : '<div style="font-size:11px;color:#64748B;padding:4px 2px;">Sin pacientes activos.</div>';
+
+        html += '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:10px 0 4px;">Chats Móvil / Directos (' + data.dms.length + ')</div>';
+        html += data.dms.length
+          ? data.dms.map(renderChanBtn).join('')
+          : '<div style="font-size:11px;color:#64748B;padding:4px 2px;">Aún sin chats directos.</div>';
+
+        if (data.roster.length) {
+          html += '<div style="font-size:10px;font-weight:800;text-transform:uppercase;color:#64748B;margin:10px 0 4px;">Personal del Equipo</div>';
+          html += data.roster.slice(0, 20).map(function (m) {
+            var ee = encodeURIComponent(String(m.email || ''));
+            var en = encodeURIComponent(String(m.name || ''));
+            var er = encodeURIComponent(String(m.role || ''));
+            var ep = encodeURIComponent(String(m.phone || ''));
+            var es = encodeURIComponent(String(m.onlineStatus || 'offline'));
+            var tel = buildTelUrlWeb(m.phone);
+            var wa = buildWhatsAppUrlWeb(m.phone, 'Hola ' + m.name + ', te contacto desde HCE.');
+            return '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 7px;border-radius:7px;border:1px solid #E2E8F0;background:#F8FAFC;margin-bottom:4px;">' +
+              '<button type="button" onclick="openWebDirectChat(&#39;' + ee + '&#39;,&#39;' + en + '&#39;,&#39;' + er + '&#39;,&#39;' + ep + '&#39;,&#39;' + es + '&#39;)" style="flex:1;min-width:0;border:none;background:transparent;padding:0;text-align:left;cursor:pointer;display:flex;align-items:center;gap:6px;">' +
+                icqFlowerSvg(m.onlineStatus, 13) +
+                '<span style="font-size:11px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(m.name) + '</span>' +
+              '</button>' +
+              '<div style="display:flex;gap:3px;flex-shrink:0;">' +
+                (tel ? '<a href="' + esc(tel) + '" title="Llamar" style="font-size:10px;padding:2px 5px;border-radius:5px;background:#fff;border:1px solid #CBD5E1;color:#0B2D52;text-decoration:none;font-weight:700;">Tel</a>' : '') +
+                (wa ? '<a href="' + esc(wa) + '" target="_blank" rel="noopener noreferrer" title="WhatsApp" style="font-size:10px;padding:2px 5px;border-radius:5px;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;text-decoration:none;font-weight:700;">WA</a>' : '') +
+              '</div>' +
+            '</div>';
+          }).join('');
+        }
+
+        box.innerHTML = html;
+      }
+
+      function renderChatVoiceArea() {
+        var box = document.getElementById('icq-voice-box');
+        if (!box) return;
+        if (STATE.voiceRecording) {
+          box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;font-size:12px;">' +
+            '<strong style="color:#B91C1C;">Grabando ' + formatVoiceDurWeb(STATE.voiceElapsedSec) + ' / ' + formatVoiceDurWeb(WEB_VOICE_MAX_SECONDS) + '</strong>' +
+            '<div style="display:flex;gap:6px;">' +
+              '<button type="button" class="btn btn-danger" style="padding:4px 10px;font-size:11px;" onclick="stopWebVoiceRecording()">Detener</button>' +
+              '<button type="button" class="btn" style="padding:4px 10px;font-size:11px;" onclick="cancelWebVoiceRecording()">Cancelar</button>' +
+            '</div>' +
+          '</div>';
+        } else if (STATE.voiceDraftUrl) {
+          box.innerHTML = '<div style="display:grid;gap:6px;padding:8px 10px;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;">' +
+            '<audio controls src="' + esc(STATE.voiceDraftUrl) + '" style="width:100%;height:34px;"></audio>' +
+            '<div style="display:flex;gap:6px;">' +
+              '<button type="button" class="btn btn-teal" style="flex:1;justify-content:center;padding:5px 10px;font-size:12px;" onclick="sendWebVoiceMessage()">Enviar nota de voz (' + formatVoiceDurWeb(STATE.voiceDraftDuration) + ')</button>' +
+              '<button type="button" class="btn" style="padding:5px 10px;font-size:12px;" onclick="cancelWebVoiceRecording()">Borrar</button>' +
+            '</div>' +
+          '</div>';
+        } else {
+          box.innerHTML = STATE.voiceError
+            ? '<div style="font-size:11px;color:#B91C1C;font-weight:600;">' + esc(STATE.voiceError) + '</div>'
+            : '';
+        }
+      }
+
+      function releaseWebVoiceStream() {
+        if (WEB_VOICE_TIMER) { clearInterval(WEB_VOICE_TIMER); WEB_VOICE_TIMER = null; }
+        if (WEB_VOICE_STREAM) {
+          try {
+            var tracks = WEB_VOICE_STREAM.getTracks();
+            for (var i = 0; i < tracks.length; i++) tracks[i].stop();
+          } catch (e) {}
+          WEB_VOICE_STREAM = null;
+        }
+      }
+
+      function stopWebVoiceRecording() {
+        try {
+          if (WEB_VOICE_RECORDER && WEB_VOICE_RECORDER.state !== 'inactive') {
+            WEB_VOICE_RECORDER.stop();
+          }
+        } catch (e) {
+          releaseWebVoiceStream();
+          STATE.voiceRecording = false;
+          renderChatVoiceArea();
+        }
+      }
+
+      function cancelWebVoiceRecording() {
+        try {
+          if (WEB_VOICE_RECORDER && WEB_VOICE_RECORDER.state !== 'inactive') {
+            WEB_VOICE_RECORDER.ondataavailable = null;
+            WEB_VOICE_RECORDER.onstop = null;
+            WEB_VOICE_RECORDER.stop();
+          }
+        } catch (e) {}
+        WEB_VOICE_CHUNKS = [];
+        releaseWebVoiceStream();
+        STATE.voiceRecording = false;
+        STATE.voiceDraftUrl = '';
+        STATE.voiceDraftDuration = 0;
+        STATE.voiceElapsedSec = 0;
+        STATE.voiceError = '';
+        renderChatVoiceArea();
+      }
+
+      function startWebVoiceRecording() {
+        getWebIcqAudioCtx();
+        STATE.voiceError = '';
+        STATE.voiceDraftUrl = '';
+        STATE.voiceDraftDuration = 0;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+          STATE.voiceError = 'Este navegador no admite grabación de audio.';
+          renderChatVoiceArea();
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+          WEB_VOICE_STREAM = stream;
+          var candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+          var chosen = '';
+          for (var i = 0; i < candidates.length; i++) {
+            if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(candidates[i])) {
+              chosen = candidates[i];
+              break;
+            }
+          }
+          var opts = chosen ? { mimeType: chosen, audioBitsPerSecond: 14000 } : { audioBitsPerSecond: 14000 };
+          var rec = new MediaRecorder(stream, opts);
+          WEB_VOICE_RECORDER = rec;
+          WEB_VOICE_CHUNKS = [];
+          var startedAt = Date.now();
+          rec.ondataavailable = function (ev) {
+            if (ev.data && ev.data.size > 0) WEB_VOICE_CHUNKS.push(ev.data);
+          };
+          rec.onstop = function () {
+            var dur = Math.max(1, Math.min(WEB_VOICE_MAX_SECONDS, Math.round((Date.now() - startedAt) / 1000)));
+            var blob = new Blob(WEB_VOICE_CHUNKS, { type: rec.mimeType || chosen || 'audio/webm' });
+            WEB_VOICE_CHUNKS = [];
+            releaseWebVoiceStream();
+            STATE.voiceRecording = false;
+            var reader = new FileReader();
+            reader.onloadend = function () {
+              var url = typeof reader.result === 'string' ? reader.result : '';
+              if (!url) {
+                STATE.voiceError = 'No se pudo procesar el audio.';
+              } else if (url.length > WEB_VOICE_MAX_DATA_URL) {
+                STATE.voiceError = 'Nota demasiado larga (>48 KB). Graba un audio más breve (5–15 s).';
+              } else {
+                STATE.voiceDraftUrl = url;
+                STATE.voiceDraftDuration = dur;
+              }
+              renderChatVoiceArea();
+            };
+            reader.readAsDataURL(blob);
+          };
+          rec.start(250);
+          STATE.voiceRecording = true;
+          STATE.voiceElapsedSec = 0;
+          renderChatVoiceArea();
+          WEB_VOICE_TIMER = setInterval(function () {
+            STATE.voiceElapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+            renderChatVoiceArea();
+            if (STATE.voiceElapsedSec >= WEB_VOICE_MAX_SECONDS) stopWebVoiceRecording();
+          }, 300);
+        }).catch(function () {
+          releaseWebVoiceStream();
+          STATE.voiceRecording = false;
+          STATE.voiceError = 'Autoriza el micrófono para grabar notas de voz.';
+          renderChatVoiceArea();
+        });
+      }
+
+      function sendWebVoiceMessage() {
+        if (!STATE.voiceDraftUrl || !STATE.snapshot) return;
+        var data = buildWebChatChannels(STATE.snapshot);
+        var active = data.all.find(function (c) { return c.id === STATE.selectedChannel; }) || data.general[0];
+        var label = 'Nota de voz (' + formatVoiceDurWeb(STATE.voiceDraftDuration) + ')';
+        var urgEl = document.getElementById('chat-urg');
+        var urg = (urgEl && urgEl.checked) ? 'urgent' : 'normal';
+        var patLabel = active.kind === 'dm' ? ('Mensaje directo · ' + active.title) : active.title;
+        google.script.run.withSuccessHandler(function (snap) {
+          STATE.snapshot = snap;
+          STATE.voiceDraftUrl = '';
+          STATE.voiceDraftDuration = 0;
+          STATE.voiceError = '';
+          playWebIcqSound('outgoing');
+          renderChatSidebarOnly();
+          renderChatMessagesOnly();
+          renderChatVoiceArea();
+          updateHud();
+        }).sendCaseMessage(STATE.selectedChannel, patLabel, label, urg, 'voice', STATE.voiceDraftUrl, STATE.voiceDraftDuration);
+      }
+
+      function renderChat(view, snap) {
         var bedOpts = (snap.beds || []).map(function (bed) {
           return '<option value="' + esc(bed.code) + '">' + esc(bed.code) + '</option>';
         }).join('');
 
         view.innerHTML =
+          '<div class="card" style="margin-bottom:14px;padding:10px 14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">' +
+            '<div style="display:flex;align-items:center;gap:8px;">' +
+              '<span id="icq-my-flower">' + icqFlowerSvg(STATE.icqPresence, 18) + '</span>' +
+              '<strong style="color:var(--navy);font-size:13px;">Mensajería Clínica (ICQ)</strong>' +
+              '<select onchange="handleChangeWebPresence(this.value)" style="width:auto;padding:4px 8px;font-size:12px;">' +
+                '<option value="online"' + (STATE.icqPresence === 'online' ? ' selected' : '') + '>En línea</option>' +
+                '<option value="away"' + (STATE.icqPresence === 'away' ? ' selected' : '') + '>Ausente</option>' +
+                '<option value="busy"' + (STATE.icqPresence === 'busy' ? ' selected' : '') + '>Ocupado</option>' +
+                '<option value="dnd"' + (STATE.icqPresence === 'dnd' ? ' selected' : '') + '>No molestar</option>' +
+                '<option value="offline"' + (STATE.icqPresence === 'offline' ? ' selected' : '') + '>Invisible / Desconectado</option>' +
+              '</select>' +
+            '</div>' +
+            '<button type="button" id="icq-mute-btn" onclick="toggleWebIcqMute()" style="padding:5px 11px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ' + (STATE.icqSoundMuted ? '#CBD5E1' : '#A7F3D0') + ';background:' + (STATE.icqSoundMuted ? '#F1F5F9' : '#ECFDF5') + ';color:' + (STATE.icqSoundMuted ? '#475569' : '#065F46') + ';">' +
+              (STATE.icqSoundMuted ? 'Tonos silenciados' : 'Tonos ICQ activos') +
+            '</button>' +
+          '</div>' +
+
+          '<div class="card" style="padding:12px;margin-bottom:16px;">' +
+            '<div style="display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:12px;">' +
+              '<div style="border-right:1px solid var(--border);padding-right:10px;max-height:510px;overflow-y:auto;" id="icq-sidebar-list"></div>' +
+              '<div style="display:flex;flex-direction:column;min-width:0;">' +
+                '<div id="icq-chat-header" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;"></div>' +
+                '<div id="chat-feed" style="height:350px;overflow-y:auto;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;"></div>' +
+                '<div id="icq-voice-box" style="margin-bottom:8px;"></div>' +
+                '<form onsubmit="submitChat(event)" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
+                  '<input id="chat-input" class="input" style="flex:1;min-width:180px;" placeholder="Escribir mensaje clínico..." required />' +
+                  '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;margin:0;font-size:12px;"><input type="checkbox" id="chat-urg"> Urgente</label>' +
+                  '<button type="button" class="btn" style="padding:7px 11px;font-size:12px;" onclick="startWebVoiceRecording()" title="Grabar nota de voz (máx. 20s)">Voz</button>' +
+                  '<button type="submit" class="btn btn-primary" style="padding:7px 14px;font-size:12px;">Enviar</button>' +
+                '</form>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
           '<div class="grid-2">' +
             '<div class="card">' +
-              '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">' +
-                '<h2 style="color:var(--navy);">Chat Clínico de Casos</h2>' +
-                '<select style="width:auto;" onchange="STATE.selectedChannel=this.value;renderChatMessagesOnly();">' + chanOpts + '</select>' +
-              '</div>' +
-              '<div id="chat-feed" style="height:360px;overflow-y:auto;background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;"></div>' +
-              '<form onsubmit="submitChat(event)" style="display:flex;gap:8px;">' +
-                '<input id="chat-input" class="input" placeholder="Escribir comentario o indicación..." required />' +
-                '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;margin:0;"><input type="checkbox" id="chat-urg"> Urgente</label>' +
-                '<button type="submit" class="btn btn-primary">Enviar</button>' +
-              '</form>' +
-            '</div>' +
-            '<div class="card">' +
               '<h2 style="color:#B91C1C;margin-bottom:10px;">Push de Alertas Urgentes</h2>' +
-              '<form onsubmit="submitAlert(event)" style="display:grid;gap:10px;margin-bottom:16px;">' +
+              '<form onsubmit="submitAlert(event)" style="display:grid;gap:10px;">' +
                 '<div><label>Cama / Cubículo</label><select id="al-bed">' + bedOpts + '</select></div>' +
                 '<div><label>Tipo de Alerta</label><input id="al-type" class="input" value="Desaturación / Ajuste Crítico" required /></div>' +
                 '<div><label>Mensaje Clínico</label><textarea id="al-msg" class="input" rows="2" required></textarea></div>' +
                 '<button type="submit" class="btn btn-danger" style="justify-content:center;">Difundir Alerta al Área</button>' +
               '</form>' +
-              '<div id="alerts-feed" style="max-height:200px;overflow-y:auto;display:grid;gap:8px;"></div>' +
+            '</div>' +
+            '<div class="card">' +
+              '<h2 style="color:var(--navy);margin-bottom:10px;">Alertas Recientes</h2>' +
+              '<div id="alerts-feed" style="max-height:260px;overflow-y:auto;display:grid;gap:8px;"></div>' +
             '</div>' +
           '</div>';
+
+        renderChatSidebarOnly();
         renderChatMessagesOnly();
+        renderChatVoiceArea();
       }
 
       function renderChatMessagesOnly() {
         var snap = STATE.snapshot;
         var feed = document.getElementById('chat-feed');
         if (!feed || !snap) return;
-        var msgs = (snap.messages || []).filter(function (m) { return m.channelId === STATE.selectedChannel; });
+
+        var data = buildWebChatChannels(snap);
+        var active = data.all.find(function (c) { return c.id === STATE.selectedChannel; });
+        if (!active) {
+          STATE.selectedChannel = 'general';
+          active = data.general[0];
+        }
+
+        var hdr = document.getElementById('icq-chat-header');
+        if (hdr) {
+          var telUrl = buildTelUrlWeb(active.phone);
+          var waUrl = buildWhatsAppUrlWeb(active.phone, 'Hola, consulta sobre ' + active.title + ' (HCE).');
+          hdr.innerHTML =
+            '<div style="display:flex;align-items:center;gap:8px;min-width:0;">' +
+              (active.kind === 'dm' ? icqFlowerSvg(active.onlineStatus, 16) : '') +
+              '<div style="min-width:0;">' +
+                '<div style="font-size:13px;font-weight:800;color:var(--navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(active.title) + '</div>' +
+                '<div style="font-size:11px;color:var(--muted);">' + esc(active.subtitle) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+              (telUrl ? '<a href="' + esc(telUrl) + '" class="btn" style="padding:4px 9px;font-size:11px;text-decoration:none;">Llamar</a>' : '') +
+              (waUrl ? '<a href="' + esc(waUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-teal" style="padding:4px 9px;font-size:11px;text-decoration:none;">WhatsApp</a>' : '') +
+            '</div>';
+        }
+
+        var msgs = (snap.messages || []).filter(function (m) {
+          return String(m.channelId || 'general') === STATE.selectedChannel;
+        });
         feed.innerHTML = msgs.map(function (m) {
           var isUrg = m.priority === 'urgent';
+          var outgoing = isOwnMessageWeb(m);
+          var borderCol = isUrg ? '#DC2626' : (outgoing ? '#DC2626' : '#1D4ED8');
+          var bgCol = isUrg ? '#FEF2F2' : (outgoing ? '#FFF1F2' : '#EFF6FF');
+          var dirTag = outgoing
+            ? '<span style="color:#DC2626;font-weight:800;font-size:11px;">&#9658; Saliente</span>'
+            : '<span style="color:#1D4ED8;font-weight:800;font-size:11px;">&#9668; Entrante</span>';
+          var isVoice = m.messageType === 'voice' && m.audioUrl;
+          var bodyHtml = isVoice
+            ? '<div style="margin-top:5px;"><div style="font-size:11px;font-weight:700;color:#0F766E;margin-bottom:3px;">Nota de voz (' + formatVoiceDurWeb(m.durationSec || 0) + ')</div><audio controls src="' + esc(m.audioUrl) + '" style="width:100%;max-width:340px;height:34px;"></audio></div>'
+            : '<p style="margin-top:4px;color:#0F172A;line-height:1.45;">' + esc(m.body) + '</p>';
           return (
-            '<div style="background:' + (isUrg ? '#FEF2F2' : '#fff') + ';border:1px solid ' + (isUrg ? '#FECACA' : '#E2E8F0') + ';border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12px;">' +
-              '<div style="display:flex;justify-content:space-between;">' +
-                '<strong>' + esc(m.senderName) + ' (' + esc(m.senderRole) + ')</strong>' +
+            '<div style="background:' + bgCol + ';border:1px solid #E2E8F0;border-left:4px solid ' + borderCol + ';border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12px;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+                  dirTag +
+                  (!outgoing ? icqFlowerSvg('online', 11) : '') +
+                  '<strong>' + esc(m.senderName) + ' (' + esc(m.senderRole || 'Personal') + ')</strong>' +
+                  (isUrg ? '<span style="color:#B91C1C;font-weight:800;font-size:10px;">URGENTE</span>' : '') +
+                '</div>' +
                 '<span class="mono" style="color:var(--muted);font-size:10px;">' + new Date(m.createdAt).toLocaleTimeString('es-VE') + '</span>' +
               '</div>' +
-              '<p style="margin-top:4px;">' + esc(m.body) + '</p>' +
+              bodyHtml +
             '</div>'
           );
         }).join('') || '<div style="color:var(--muted);font-size:12px;">Sin mensajes en este canal.</div>';
@@ -5076,20 +5841,26 @@
                 (isAct ? '<button type="button" class="btn btn-primary" style="margin-top:6px;padding:4px 8px;font-size:11px;" onclick="ackAlertById(decodeURIComponent(&#39;' + encId + '&#39;))">Acusar Recibo</button>' : '') +
               '</div>'
             );
-          }).join('');
+          }).join('') || '<div style="color:var(--muted);font-size:12px;">Sin alertas registradas.</div>';
         }
       }
 
       function submitChat(e) {
         e.preventDefault();
+        getWebIcqAudioCtx();
         var body = document.getElementById('chat-input').value;
         var urg = document.getElementById('chat-urg').checked ? 'urgent' : 'normal';
+        var data = buildWebChatChannels(STATE.snapshot);
+        var active = data.all.find(function (c) { return c.id === STATE.selectedChannel; }) || data.general[0];
+        var patLabel = active.kind === 'dm' ? ('Mensaje directo · ' + active.title) : active.title;
         google.script.run.withSuccessHandler(function (snap) {
           STATE.snapshot = snap;
           document.getElementById('chat-input').value = '';
+          playWebIcqSound('outgoing');
+          renderChatSidebarOnly();
           renderChatMessagesOnly();
           updateHud();
-        }).sendCaseMessage(STATE.selectedChannel, STATE.selectedChannel, body, urg);
+        }).sendCaseMessage(STATE.selectedChannel, patLabel, body, urg, 'text', '', 0);
       }
 
       function submitAlert(e) {

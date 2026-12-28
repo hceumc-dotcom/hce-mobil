@@ -3052,12 +3052,16 @@ async function startServer() {
     unit: string;
     channelId: string;
     patientName?: string;
+    senderEmail?: string;
     senderName: string;
     senderRole: string;
     body: string;
     priority: 'normal' | 'urgent';
     createdAt: string;
     readBy: string[];
+    messageType?: 'text' | 'voice';
+    audioUrl?: string;
+    durationSec?: number;
   }
   interface LauncherAlert {
     id: string;
@@ -3095,6 +3099,12 @@ async function startServer() {
     { id: 'cor_01', bedCode: 'COR-01', unit: 'COR', fullName: 'Hugo Peña', initials: 'H.P.', severity: 'Vigilancia', ventilated: false, doctorEmails: ['rquintero@hce.com.ve', 'hceumc@gmail.com'], doctorNames: ['Dr. Ricardo Quintero'] },
     { id: 'cor_02', bedCode: 'COR-02', unit: 'COR', fullName: 'Gabriel Suárez', initials: 'G.S.', severity: 'Crítico', ventilated: true, doctorEmails: ['rquintero@hce.com.ve'], doctorNames: ['Dr. Ricardo Quintero'] },
   ];
+
+  const previewPresenceMap = new Map<string, { status: 'online' | 'away' | 'busy' | 'dnd' | 'offline'; lastSeenAt: string }>();
+  previewPresenceMap.set('avargas@hce.com.ve', { status: 'online', lastSeenAt: new Date().toISOString() });
+  previewPresenceMap.set('smendoza@hce.com.ve', { status: 'online', lastSeenAt: new Date().toISOString() });
+  previewPresenceMap.set('mflores@hce.com.ve', { status: 'away', lastSeenAt: new Date(Date.now() - 300000).toISOString() });
+  previewPresenceMap.set('hceumc@gmail.com', { status: 'online', lastSeenAt: new Date().toISOString() });
 
   const previewDutyStaff = [
     {
@@ -3278,20 +3288,43 @@ async function startServer() {
       return Boolean(emailMatch || nameMatch);
     });
 
+    const reqPresence = String(req.query.presenceStatus || '').trim().toLowerCase();
+    if (email) {
+      const validP = reqPresence === 'online' || reqPresence === 'busy' || reqPresence === 'dnd' || reqPresence === 'offline';
+      const prevP = previewPresenceMap.get(email);
+      previewPresenceMap.set(email, {
+        status: validP ? (reqPresence as 'online' | 'busy' | 'dnd' | 'offline') : (prevP?.status && prevP.status !== 'offline' ? prevP.status : 'online'),
+        lastSeenAt: new Date().toISOString(),
+      });
+    }
+
+    const enrichedDutyStaff = previewDutyStaff.map((d) => {
+      const p = previewPresenceMap.get(d.email.toLowerCase());
+      return {
+        ...d,
+        onlineStatus: p ? p.status : (d.isOnDutyToday ? 'away' : 'offline'),
+        lastSeenAt: p ? p.lastSeenAt : '',
+      };
+    });
+
     const unitMessages = launcherMessages
-      .filter((m) => (m.unit === unit || m.unit === 'ALL') && (m.channelId === 'general' || m.channelId.startsWith('dm_') || activePatIds.has(m.channelId)))
+      .filter((m) => (m.unit === unit || m.unit === 'ALL') && (m.channelId === 'general' || m.channelId.startsWith('dm_') || m.channelId.startsWith('dm2__') || activePatIds.has(m.channelId)))
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .map((m) => ({
         id: m.id,
         unit: m.unit,
         channelId: m.channelId,
         patientName: m.patientName || '',
+        senderEmail: m.senderEmail || '',
         senderName: m.senderName,
         senderRole: m.senderRole,
         body: m.body,
         priority: m.priority,
         createdAt: m.createdAt,
         isRead: email ? m.readBy.includes(email) : m.readBy.length > 0,
+        messageType: m.messageType || 'text',
+        audioUrl: m.audioUrl || '',
+        durationSec: m.durationSec || 0,
       }));
 
     const unitAlerts = launcherAlerts
@@ -3340,17 +3373,38 @@ async function startServer() {
       messages: unitMessages,
       alerts: unitAlerts,
       pendingApprovals,
-      dutyStaff: previewDutyStaff,
-      patientsPreview: (mode === 'doctor' ? doctorPatients : scopedPatients).map((p) => ({
-        id: p.id,
-        bedCode: p.bedCode,
-        fullName: p.fullName,
-        initials: p.initials,
-        severity: p.severity,
-        ventilated: p.ventilated,
-      })),
+      dutyStaff: enrichedDutyStaff,
+      staffContacts: enrichedDutyStaff,
+      patientsPreview: (mode === 'doctor' ? doctorPatients : scopedPatients).map((p) => {
+        const docMatch = enrichedDutyStaff.find((d) =>
+          p.doctorEmails.some((e) => e.toLowerCase() === d.email.toLowerCase()) ||
+          p.doctorNames.some((n) => n.toLowerCase().includes(d.name.toLowerCase()))
+        );
+        return {
+          id: p.id,
+          bedCode: p.bedCode,
+          fullName: p.fullName,
+          initials: p.initials,
+          severity: p.severity,
+          ventilated: p.ventilated,
+          attendingDoctor: p.doctorNames[0] || '',
+          doctorPhone: docMatch?.phone || '',
+          companionPhone: '',
+        };
+      }),
       serverTime: new Date().toISOString(),
     });
+  });
+
+  app.post('/api/launcher/presence', express.json({ limit: '4kb' }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const email = String(body.email || '').trim().toLowerCase();
+    const rawSt = String(body.status || 'online').trim().toLowerCase();
+    const status = (rawSt === 'online' || rawSt === 'busy' || rawSt === 'dnd' || rawSt === 'offline') ? rawSt : 'online';
+    if (email) {
+      previewPresenceMap.set(email, { status, lastSeenAt: new Date().toISOString() });
+    }
+    res.json({ ok: true, status });
   });
 
   app.post('/api/launcher/messages/ack', express.json({ limit: '4kb' }), (req, res) => {
@@ -3383,18 +3437,21 @@ async function startServer() {
     res.json({ ok: true, id, isRead: true });
   });
 
-  app.post('/api/launcher/messages/send', express.json({ limit: '8kb' }), (req, res) => {
+  app.post('/api/launcher/messages/send', express.json({ limit: '120kb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const unit = normalizeUnitCode(body.unit);
     const channelId = String(body.channelId || 'general').trim().slice(0, 80) || 'general';
     const patientName = String(body.patientName || `Canal General ${unit}`).trim().slice(0, 120);
-    const text = String(body.body || '').trim().slice(0, 600);
+    const isVoice = String(body.messageType || '').toLowerCase() === 'voice' && Boolean(body.audioUrl);
+    const audioUrl = isVoice ? String(body.audioUrl || '').trim().slice(0, 96000) : '';
+    const durationSec = isVoice ? Math.max(1, Math.min(60, Math.round(Number(body.durationSec) || 1))) : 0;
+    const text = String(body.body || '').trim().slice(0, 1200) || (isVoice ? `Nota de voz (${durationSec} s)` : '');
     const senderName = String(body.senderName || 'Personal Clínico').trim().slice(0, 80);
     const senderRole = String(body.senderRole || 'doctor').trim().slice(0, 32);
     const priority = String(body.priority || 'normal') === 'urgent' ? 'urgent' : 'normal';
     const email = String(body.email || '').trim().toLowerCase();
-    if (!text) {
-      res.status(400).json({ ok: false, error: 'Escribe un mensaje antes de enviar.' });
+    if (!text && !audioUrl) {
+      res.status(400).json({ ok: false, error: 'Escribe un mensaje o graba una nota de voz antes de enviar.' });
       return;
     }
     const item: LauncherMessage = {
@@ -3402,12 +3459,16 @@ async function startServer() {
       unit,
       channelId,
       patientName,
+      senderEmail: email,
       senderName,
       senderRole,
       body: text,
       priority,
       createdAt: new Date().toISOString(),
       readBy: email ? [email] : [],
+      messageType: isVoice ? 'voice' : 'text',
+      audioUrl,
+      durationSec,
     };
     launcherMessages.unshift(item);
     res.json({ ok: true, message: item });
