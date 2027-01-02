@@ -182,9 +182,14 @@ function buildTelemetryBedUrlBridge_(baseUrl, bedCode) {
   return raw + sep + 'mode=visor_por_cama&bed=' + encodeURIComponent(cleanBed);
 }
 
-function readUtiRestBridgeSettings_() {
+function readUtiRestBridgeSettings_(syncMap) {
   const props = PropertiesService.getScriptProperties();
-  const url = String(props.getProperty('UTI_REST_API_URL') || props.getProperty('MINDRAY_REST_URL') || '').trim();
+  const portalMeta = (syncMap && syncMap.portal_meta && typeof syncMap.portal_meta === 'object') ? syncMap.portal_meta : {};
+  const propUrl = String(props.getProperty('UTI_REST_API_URL') || props.getProperty('MINDRAY_REST_URL') || '').trim();
+  const syncedUrl = String(portalMeta.utiRestUrl || '').trim();
+  const url = /^https:\/\/script\.(google|googleusercontent)\.com\//i.test(propUrl)
+    ? propUrl
+    : (/^https:\/\/script\.(google|googleusercontent)\.com\//i.test(syncedUrl) ? syncedUrl : '');
   const key = String(props.getProperty('UTI_REST_API_KEY') || props.getProperty('REST_API_KEY') || '').trim();
   return { url: url, key: key };
 }
@@ -1125,12 +1130,15 @@ function doGet(e) {
       if (!bedCode) {
         return jsonOut_({ ok: false, telemetryUrl: telBedUrl, message: 'Cama no especificada.' });
       }
-      const rest = readUtiRestBridgeSettings_();
+      const rest = readUtiRestBridgeSettings_(syncMap);
       if (!rest.url || !rest.key) {
+        const missing = [];
+        if (!rest.url) missing.push('UTI_REST_API_URL');
+        if (!rest.key) missing.push('UTI_REST_API_KEY');
         return jsonOut_({
           ok: false,
           telemetryUrl: telBedUrl,
-          message: 'Servicio REST Mindray no configurado en ScriptProperties del puente móvil. Abre el visor web para ver la central en tiempo real.',
+          message: 'Falta configurar en Propiedades de script del puente móvil: ' + missing.join(' y ') + '. Ve a Apps Script → Configuración del proyecto → Propiedades de script, agrégalas y vuelve a implementar.',
         });
       }
       try {

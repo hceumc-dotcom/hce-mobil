@@ -8971,6 +8971,11 @@ function syncMobilePortalCache_(calShiftsData) {
   let logoSafe = String(branding.logoUrl || '');
   if (logoSafe.length > 48000) logoSafe = '';
   const telCfgSync = getTelemetryConfig_();
+  let utiRestBaseUrlSync = '';
+  try {
+    const restCfgSync = getUtiRestConfigInternal_();
+    if (restCfgSync && restCfgSync.baseUrl) utiRestBaseUrlSync = String(restCfgSync.baseUrl).trim();
+  } catch (e) {}
   const portalMeta = {
     unitCode: inferUnitCodeFromAreaName_(branding.areaName),
     unitName: String(branding.areaName || 'Unidad de Terapia Intensiva'),
@@ -8979,6 +8984,7 @@ function syncMobilePortalCache_(calShiftsData) {
     primaryColor: (branding.colors && branding.colors.primary) || '#0B2D52',
     accentColor: (branding.colors && branding.colors.accent) || '#0D9488',
     telemetryUrl: String((telCfgSync && telCfgSync.telemetryUrl) || DEFAULT_TELEMETRY_VIEWER_URL || ''),
+    utiRestUrl: utiRestBaseUrlSync,
   };
 
   const contactsMap = buildContactsEmailLookupMap_();
@@ -10818,6 +10824,13 @@ function updateUtiRestConfig(payload) {
     }));
 
     const props = PropertiesService.getScriptProperties();
+    if (rawUrl) {
+      props.setProperty('UTI_REST_API_URL', rawUrl);
+    } else {
+      props.deleteProperty('UTI_REST_API_URL');
+    }
+    try { syncMobilePortalCache_(null); } catch (syncErr) {}
+
     let keyNote = 'clave sin cambios';
     if (p.clearApiKey === true) {
       props.deleteProperty(UTI_REST_SCRIPT_PROP_KEY_);
