@@ -28,6 +28,7 @@ const BRIDGE_CONFIG = {
   // Si lo creas como proyecto separado, pega aquí el ID de la hoja HCE_UTI_Base_Datos.
   SPREADSHEET_ID: '',
   BOOTSTRAP_ADMIN_EMAIL: 'hceumc@gmail.com',
+  DEFAULT_TELEMETRY_VIEWER_URL: 'https://script.google.com/macros/s/AKfycbyuvcwYRFo-cV9dqm6VlBkuUo-HO2171qfEJnNOoMTXgKrrythJwz6jRVRNDNPq1Zo5/exec',
 };
 
 const BRIDGE_TABS = {
@@ -156,6 +157,7 @@ function isEmailPrefixBridge_(nameVal, emailVal) {
 
 function readMobileSyncMapBridge_(ss) {
   const out = {};
+  const meta = {};
   try {
     const rows = readSheetObjects_(ss, BRIDGE_TABS.MOBILE_SYNC);
     rows.forEach(function (r) {
@@ -163,10 +165,103 @@ function readMobileSyncMapBridge_(ss) {
       if (!k || !r.valueJson) return;
       try {
         out[k] = JSON.parse(String(r.valueJson));
+        meta[k] = { updatedAt: String(r.updatedAt || '') };
       } catch (e) {}
     });
   } catch (e) {}
+  out.__meta = meta;
   return out;
+}
+
+function buildTelemetryBedUrlBridge_(baseUrl, bedCode) {
+  const raw = String(baseUrl || BRIDGE_CONFIG.DEFAULT_TELEMETRY_VIEWER_URL || '').trim();
+  if (!/^https?:\/\/[^\s"'<>]+$/i.test(raw)) return '';
+  const cleanBed = String(bedCode || '').trim();
+  const sep = raw.indexOf('?') === -1 ? '?' : '&';
+  if (!cleanBed) return raw + sep + 'mode=central';
+  return raw + sep + 'mode=visor_por_cama&bed=' + encodeURIComponent(cleanBed);
+}
+
+function readUtiRestBridgeSettings_() {
+  const props = PropertiesService.getScriptProperties();
+  const url = String(props.getProperty('UTI_REST_API_URL') || props.getProperty('MINDRAY_REST_URL') || '').trim();
+  const key = String(props.getProperty('UTI_REST_API_KEY') || props.getProperty('REST_API_KEY') || '').trim();
+  return { url: url, key: key };
+}
+
+function isSignalActiveBridge_(lastData, bedObj) {
+  if (lastData && typeof lastData.isMonitorActive === 'boolean') return lastData.isMonitorActive;
+  if (bedObj && typeof bedObj.isMonitorActive === 'boolean') return bedObj.isMonitorActive;
+  const params = lastData && lastData.params && typeof lastData.params === 'object' ? lastData.params : null;
+  if (params && Object.keys(params).length > 0) {
+    const ts = lastData.timestamp || (bedObj && bedObj.lastTimestamp) || '';
+    const ms = ts ? new Date(ts).getTime() : NaN;
+    if (!isNaN(ms) && (Date.now() - ms) <= 15 * 60 * 1000) return true;
+  }
+  return false;
+}
+
+function getReadMsgSetBridge_(syncMap, email) {
+  const set = {};
+  const clean = canonicalEmailBridge_(email) || extractEmailBridge_(email);
+  if (!clean || !syncMap || !syncMap.read_messages_map || typeof syncMap.read_messages_map !== 'object') {
+    return set;
+  }
+  const list = syncMap.read_messages_map[clean];
+  if (Array.isArray(list)) {
+    for (let i = 0; i < list.length; i++) {
+      const id = String(list[i] || '').trim();
+      if (id) set[id] = true;
+    }
+  }
+  return set;
+}
+
+function markMsgsReadBridge_(ss, email, ids) {
+  const clean = canonicalEmailBridge_(email) || extractEmailBridge_(email);
+  const cleanIds = (Array.isArray(ids) ? ids : []).map(function (x) { return String(x || '').trim(); }).filter(Boolean);
+  if (!clean || !cleanIds.length) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    let sheet = ss.getSheetByName(BRIDGE_TABS.MOBILE_SYNC);
+    if (!sheet) {
+      sheet = ss.insertSheet(BRIDGE_TABS.MOBILE_SYNC);
+      sheet.appendRow(['key', 'valueJson', 'updatedAt']);
+    }
+    const vals = sheet.getDataRange().getValues();
+    let rowIdx = -1;
+    let map = {};
+    for (let r = 1; r < vals.length; r++) {
+      if (String(vals[r][0] || '').trim() === 'read_messages_map') {
+        rowIdx = r + 1;
+        try { map = JSON.parse(String(vals[r][1] || '{}')) || {}; } catch (e) { map = {}; }
+        break;
+      }
+    }
+    const existing = Array.isArray(map[clean]) ? map[clean].slice() : [];
+    const seen = {};
+    existing.forEach(function (id) { seen[String(id)] = true; });
+    cleanIds.forEach(function (id) {
+      if (!seen[id]) {
+        existing.push(id);
+        seen[id] = true;
+      }
+    });
+    map[clean] = existing.length > 180 ? existing.slice(existing.length - 180) : existing;
+    const jsonStr = JSON.stringify(map);
+    const nowIso = new Date().toISOString();
+    if (jsonStr.length <= 45000) {
+      if (rowIdx > 0) {
+        sheet.getRange(rowIdx, 2, 1, 2).setValues([[jsonStr, nowIso]]);
+      } else {
+        sheet.appendRow(['read_messages_map', jsonStr, nowIso]);
+      }
+      SpreadsheetApp.flush();
+    }
+  } catch (e) {} finally {
+    lock.releaseLock();
+  }
 }
 
 function resolveTrueDisplayNameBridge_(ss, email, rawName, staffRows, patRows, syncMap) {
@@ -407,14 +502,30 @@ function patientMatchesDoctor_(p, staffEmail, resolvedName, clientDoctorName) {
   return false;
 }
 
-function buildDutyStaffBridge_(ss, syncMap, staffRows) {
-  if (syncMap && Array.isArray(syncMap.today_shifts) && syncMap.today_shifts.length > 0) {
+function buildDutyStaffBridge_(ss, syncMap, staffRows, forceCalendarRefresh) {
+  const tz = Session.getScriptTimeZone() || 'America/Caracas';
+  const todayYmd = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const shiftMeta = (syncMap && syncMap.__meta && syncMap.__meta.today_shifts) || null;
+  const savedUpdatedAt = shiftMeta && shiftMeta.updatedAt ? String(shiftMeta.updatedAt) : '';
+  let savedYmd = '';
+  let savedAgeMs = Infinity;
+  if (savedUpdatedAt) {
+    const d = new Date(savedUpdatedAt);
+    if (!isNaN(d.getTime())) {
+      savedYmd = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+      savedAgeMs = Date.now() - d.getTime();
+    }
+  }
+  const hasFreshCache = !forceCalendarRefresh &&
+    syncMap && Array.isArray(syncMap.today_shifts) && syncMap.today_shifts.length > 0 &&
+    savedYmd === todayYmd && savedAgeMs >= 0 && savedAgeMs <= 5 * 60 * 1000;
+
+  if (hasFreshCache) {
     return syncMap.today_shifts;
   }
   const out = [];
   const seen = {};
   try {
-    const tz = Session.getScriptTimeZone() || 'America/Caracas';
     const cal = CalendarApp.getDefaultCalendar();
     if (cal) {
       const events = cal.getEventsForDay(new Date()) || [];
@@ -443,6 +554,10 @@ function buildDutyStaffBridge_(ss, syncMap, staffRows) {
     }
   } catch (e) {}
 
+  if (out.length === 0 && syncMap && Array.isArray(syncMap.today_shifts) && syncMap.today_shifts.length > 0 && savedYmd === todayYmd) {
+    return syncMap.today_shifts;
+  }
+
   if (out.length === 0) {
     (staffRows || []).forEach(function (u, idx) {
       const role = String(u.role || '').trim().toLowerCase();
@@ -463,6 +578,31 @@ function buildDutyStaffBridge_(ss, syncMap, staffRows) {
       });
     });
   }
+
+  // Guardar copia fresca en Mobile_Portal_Sync cuando se consultó el calendario
+  if (out.length > 0 && ss) {
+    try {
+      const syncSheet = ss.getSheetByName(BRIDGE_TABS.MOBILE_SYNC);
+      if (syncSheet) {
+        const vals = syncSheet.getDataRange().getValues();
+        const nowIso = new Date().toISOString();
+        let foundRow = -1;
+        for (let r = 1; r < vals.length; r++) {
+          if (String(vals[r][0] || '').trim() === 'today_shifts') {
+            foundRow = r + 1;
+            break;
+          }
+        }
+        const jsonVal = JSON.stringify(out).slice(0, 45000);
+        if (foundRow > 0) {
+          syncSheet.getRange(foundRow, 2, 1, 2).setValues([[jsonVal, nowIso]]);
+        } else {
+          syncSheet.appendRow(['today_shifts', jsonVal, nowIso]);
+        }
+      }
+    } catch (ce) {}
+  }
+
   return out;
 }
 
@@ -606,6 +746,8 @@ function buildLauncherSummaryBridge_(params) {
   const portalMeta = (syncMap && syncMap.portal_meta && typeof syncMap.portal_meta === 'object') ? syncMap.portal_meta : {};
   const adminUnitCode = String(portalMeta.unitCode || 'UTI').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'UTI';
   const unit = String((params && params.unit) || adminUnitCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || adminUnitCode;
+  const telemetryViewerUrl = String(portalMeta.telemetryUrl || BRIDGE_CONFIG.DEFAULT_TELEMETRY_VIEWER_URL || '').trim();
+  const refreshDuty = String((params && params.refreshDuty) || '') === '1';
 
   // Fuente canónica igual que el portal: Icu_Beds (status === 'occupied') con deduplicación estricta por cama e ID
   const canonicalBedKeyBridge_ = function (rawCode, rawNum) {
@@ -661,6 +803,7 @@ function buildLauncherSummaryBridge_(params) {
         bedId: bCode,
         fullName: String((linked && linked.fullName) || b.patientName || 'Paciente'),
         severity: String(b.severity || (linked && linked.severity) || 'Estable'),
+        careLevel: String((linked && linked.careLevel) || b.careLevel || ''),
         ventilated: String(b.ventilated !== '' && b.ventilated != null ? b.ventilated : ((linked && linked.ventilated) || '')).toLowerCase() === 'true' || b.ventilated === true || (linked && linked.ventilated === true),
         attendingDoctor: String(b.attendingDoctor || (linked && linked.attendingDoctor) || ''),
         treatingDoctorsJson: String((linked && linked.treatingDoctorsJson) || ''),
@@ -701,6 +844,7 @@ function buildLauncherSummaryBridge_(params) {
       dmParticipated[ch] = true;
     }
   });
+  const myReadSet = getReadMsgSetBridge_(syncMap, staff.email);
   const sortedMsgs = allRawMsgs
     .filter(function (m) {
       const ch = String(m.channelId || 'general').trim() || 'general';
@@ -719,20 +863,23 @@ function buildLauncherSummaryBridge_(params) {
     })
     .slice(0, 120)
     .map(function (m) {
+      const msgId = String(m.id || '');
+      const senderEm = String(m.senderEmail || '').trim().toLowerCase();
+      const isOwn = Boolean(senderEm && emailsEqualBridge_(senderEm, staff.email));
       const audioRaw = String(m.audioUrl || '').trim();
       const mType = String(m.messageType || '').trim().toLowerCase();
       return {
-        id: String(m.id || ''),
+        id: msgId,
         unit: unit,
         channelId: String(m.channelId || 'general'),
         patientName: String(m.patientName || ''),
-        senderEmail: String(m.senderEmail || '').trim().toLowerCase(),
+        senderEmail: senderEm,
         senderName: String(m.senderName || 'Equipo Clínico'),
         senderRole: String(m.senderRole || 'staff'),
         body: String(m.body || ''),
         priority: String(m.priority || 'normal') === 'urgent' ? 'urgent' : 'normal',
         createdAt: String(m.createdAt || new Date().toISOString()),
-        isRead: false,
+        isRead: isOwn || Boolean(myReadSet[msgId]),
         messageType: (mType === 'voice' || audioRaw) ? 'voice' : 'text',
         audioUrl: audioRaw,
         durationSec: Number(m.durationSec || 0) || 0,
@@ -759,9 +906,10 @@ function buildLauncherSummaryBridge_(params) {
   const pendingApprovals = getPendingApprovalsForEmail_(ss, staff.email);
   const chosenList = mode === 'doctor' ? doctorPatients : allPatients;
   const staffRows = readSheetObjects_(ss, BRIDGE_TABS.STAFF);
-  const dutyStaffRaw = buildDutyStaffBridge_(ss, syncMap, staffRows);
+  const dutyStaffRaw = buildDutyStaffBridge_(ss, syncMap, staffRows, refreshDuty);
+  const dutyRefreshedAt = new Date().toISOString();
   const dutyStaff = dutyStaffRaw.map(function (d) {
-    const st = resolveOnlineStateBridge_(d.email || '', presenceMap, Boolean(d.isOnDutyToday));
+    const st = resolveOnlineStateBridge_(d.email || '', presenceMap);
     return Object.assign({}, d, { onlineStatus: st.onlineStatus, lastSeenAt: st.lastSeenAt });
   });
 
@@ -818,6 +966,8 @@ function buildLauncherSummaryBridge_(params) {
     logoUrl: String(portalMeta.logoUrl || ''),
     primaryColor: String(portalMeta.primaryColor || '#0B2D52'),
     accentColor: String(portalMeta.accentColor || '#0D9488'),
+    telemetryUrl: telemetryViewerUrl,
+    dutyRefreshedAt: dutyRefreshedAt,
     mode: mode,
     email: staff.email,
     resolvedEmail: staff.email,
@@ -828,7 +978,7 @@ function buildLauncherSummaryBridge_(params) {
     activeBadgeCount: mode === 'doctor' ? doctorPatients.length : allPatients.length,
     criticalCount: allPatients.filter(function (p) { return String(p.severity || '').toLowerCase().indexOf('cr') !== -1; }).length,
     ventilatedCount: allPatients.filter(function (p) { return String(p.ventilated || '').toLowerCase() === 'true' || p.ventilated === true; }).length,
-    unreadMessages: sortedMsgs.length,
+    unreadMessages: sortedMsgs.filter(function (m) { return !m.isRead; }).length,
     activeAlertsCount: sortedAlerts.filter(function (a) { return a.status === 'active'; }).length,
     pendingApprovalsCount: pendingApprovals.length,
     messages: sortedMsgs,
@@ -850,16 +1000,19 @@ function buildLauncherSummaryBridge_(params) {
         return (primaryDoc && primaryDoc.email && emailsEqualBridge_(sc.email, primaryDoc.email)) ||
           (p.attendingDoctor && sc.name && String(p.attendingDoctor).toLowerCase().indexOf(sc.name.toLowerCase()) !== -1);
       });
+      const bedCodeVal = String(p.bedId || p.bedCode || 'Cama');
       return {
         id: String(p.id || ''),
-        bedCode: String(p.bedId || p.bedCode || 'Cama'),
+        bedCode: bedCodeVal,
         fullName: String(p.fullName || 'Paciente'),
         initials: initials,
         severity: String(p.severity || 'Estable'),
+        careLevel: String(p.careLevel || ''),
         ventilated: String(p.ventilated || '').toLowerCase() === 'true' || p.ventilated === true,
         attendingDoctor: String(p.attendingDoctor || (primaryDoc && primaryDoc.name) || ''),
         doctorPhone: String((primaryDoc && primaryDoc.phone) || (docMatch && docMatch.phone) || ''),
         companionPhone: String(p.companionPhone || ''),
+        telemetryBedUrl: buildTelemetryBedUrlBridge_(telemetryViewerUrl, bedCodeVal),
       };
     }),
     serverTime: new Date().toISOString(),
@@ -958,6 +1111,80 @@ function doGet(e) {
       const audioUrl = loadVoiceChunkBridge_(ss, ref);
       return jsonOut_({ ok: Boolean(audioUrl), audioUrl: audioUrl });
     }
+    if (action === 'telemetryBed') {
+      const ss = getBridgeSpreadsheet_();
+      const syncMap = readMobileSyncMapBridge_(ss);
+      const staff = resolveAuthorizedStaff_(ss, params.email || '', null, syncMap);
+      if (!staff.authorized) {
+        return jsonOut_({ ok: false, authorized: false, message: 'Usuario no autorizado para consultar telemetría.' });
+      }
+      const portalMeta = (syncMap && syncMap.portal_meta && typeof syncMap.portal_meta === 'object') ? syncMap.portal_meta : {};
+      const telBase = String(portalMeta.telemetryUrl || BRIDGE_CONFIG.DEFAULT_TELEMETRY_VIEWER_URL || '').trim();
+      const bedCode = String(params.bed || '').trim();
+      const telBedUrl = buildTelemetryBedUrlBridge_(telBase, bedCode);
+      if (!bedCode) {
+        return jsonOut_({ ok: false, telemetryUrl: telBedUrl, message: 'Cama no especificada.' });
+      }
+      const rest = readUtiRestBridgeSettings_();
+      if (!rest.url || !rest.key) {
+        return jsonOut_({
+          ok: false,
+          telemetryUrl: telBedUrl,
+          message: 'Servicio REST Mindray no configurado en ScriptProperties del puente móvil. Abre el visor web para ver la central en tiempo real.',
+        });
+      }
+      try {
+        const resp = UrlFetchApp.fetch(rest.url, {
+          method: 'post',
+          contentType: 'application/json',
+          followRedirects: true,
+          muteHttpExceptions: true,
+          payload: JSON.stringify({
+            api: 1,
+            token: rest.key,
+            resource: 'bed',
+            bed: bedCode,
+            includeVitals: true,
+            includeNetwork: false,
+            noCache: true,
+          }),
+        });
+        const text = resp.getContentText() || '{}';
+        const json = JSON.parse(text);
+        if (!json || !json.ok || Number(json.code) !== 200 || !json.data) {
+          return jsonOut_({
+            ok: false,
+            telemetryUrl: telBedUrl,
+            message: (json && json.message) ? String(json.message) : 'No se encontró señal de monitor para esta cama.',
+          });
+        }
+        const b = json.data;
+        const lastData = b.lastData || {};
+        const signalActive = isSignalActiveBridge_(lastData, b);
+        return jsonOut_({
+          ok: true,
+          telemetryUrl: telBedUrl,
+          data: {
+            bed: String(b.bed || b.code || bedCode),
+            signalActive: signalActive,
+            isMonitorActive: signalActive,
+            lastTimestamp: String(lastData.timestamp || b.lastTimestamp || ''),
+            modeTag: String(lastData.modeTag || b.mode || ''),
+            patientName: String((b.patientInfo && b.patientInfo.name) || ''),
+            params: (lastData.params && typeof lastData.params === 'object') ? lastData.params : {},
+            paramMeta: (lastData.paramMeta && typeof lastData.paramMeta === 'object') ? lastData.paramMeta : {},
+            ecgDiagStatus: String(lastData.ecgDiagStatus || ''),
+            source: 'mindray_rest',
+          },
+        });
+      } catch (restErr) {
+        return jsonOut_({
+          ok: false,
+          telemetryUrl: telBedUrl,
+          message: 'Error al consultar telemetría REST en vivo: ' + String((restErr && restErr.message) || restErr),
+        });
+      }
+    }
     if (action === 'ping') {
       return jsonOut_({ ok: true, service: 'HCE AppMovilPuente', serverTime: new Date().toISOString() });
     }
@@ -985,6 +1212,9 @@ function doPost(e) {
 
     if (action === 'launcherAck') {
       const id = String(body.id || '').trim();
+      const ids = Array.isArray(body.ids)
+        ? body.ids.map(function (x) { return String(x || '').trim(); }).filter(Boolean)
+        : (id ? [id] : []);
       const type = String(body.type || 'message');
       if (type === 'alert' && id) {
         const sheet = ss.getSheetByName(BRIDGE_TABS.ALERTS);
@@ -1005,8 +1235,10 @@ function doPost(e) {
             }
           }
         }
+      } else if (type === 'message' && ids.length > 0) {
+        markMsgsReadBridge_(ss, staff.email, ids);
       }
-      return jsonOut_({ ok: true, id: id, status: 'acknowledged' });
+      return jsonOut_({ ok: true, id: id, ids: ids, status: 'acknowledged' });
     }
 
     if (action === 'presence') {

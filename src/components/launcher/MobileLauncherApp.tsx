@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Bell,
@@ -51,10 +52,115 @@ import {
   type DutyStaffMember,
   type LauncherConfig,
   type LauncherMessage,
+  type LauncherPatientPreview,
   type LauncherSection,
   type LauncherSummaryResponse,
   type OnlinePresenceStatus,
 } from './types';
+
+const NOTIF_PREFS_PREFIX = 'hce_notif_prefs_v1:';
+const DEFAULT_TELEMETRY_VIEWER_URL =
+  'https://script.google.com/macros/s/AKfycbyuvcwYRFo-cV9dqm6VlBkuUo-HO2171qfEJnNOoMTXgKrrythJwz6jRVRNDNPq1Zo5/exec';
+
+interface NotifPrefs {
+  notifyOnAuthRequest: boolean;
+  notifyOnNewPatient: boolean;
+  notifyOnMessage: boolean;
+}
+
+function loadUserNotifPrefs(email: string, fallback: NotifPrefs): NotifPrefs {
+  const key = `${NOTIF_PREFS_PREFIX}${String(email || '').trim().toLowerCase() || 'default'}`;
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<NotifPrefs>;
+      return {
+        notifyOnAuthRequest: typeof p.notifyOnAuthRequest === 'boolean' ? p.notifyOnAuthRequest : fallback.notifyOnAuthRequest,
+        notifyOnNewPatient: typeof p.notifyOnNewPatient === 'boolean' ? p.notifyOnNewPatient : fallback.notifyOnNewPatient,
+        notifyOnMessage: typeof p.notifyOnMessage === 'boolean' ? p.notifyOnMessage : fallback.notifyOnMessage,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+function saveUserNotifPrefs(email: string, prefs: NotifPrefs): void {
+  const key = `${NOTIF_PREFS_PREFIX}${String(email || '').trim().toLowerCase() || 'default'}`;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const READ_MSGS_PREFIX = 'hce_read_msgs_v1:';
+const MAX_LOCAL_READ_IDS = 500;
+
+function loadReadMessageIds(email: string): Set<string> {
+  const key = `${READ_MSGS_PREFIX}${String(email || '').trim().toLowerCase() || 'default'}`;
+  if (typeof window === 'undefined') return new Set<string>();
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return new Set<string>(arr.map((x) => String(x || '').trim()).filter(Boolean));
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return new Set<string>();
+}
+
+function saveReadMessageIds(email: string, ids: Set<string>): void {
+  const key = `${READ_MSGS_PREFIX}${String(email || '').trim().toLowerCase() || 'default'}`;
+  if (typeof window === 'undefined') return;
+  try {
+    const list = Array.from(ids);
+    const trimmed = list.length > MAX_LOCAL_READ_IDS ? list.slice(list.length - MAX_LOCAL_READ_IDS) : list;
+    window.localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function buildFreshTelemetryUrl(baseOrBedUrl: string, bedCode: string): string {
+  const rawBase = String(baseOrBedUrl || DEFAULT_TELEMETRY_VIEWER_URL).trim() || DEFAULT_TELEMETRY_VIEWER_URL;
+  const sepIdx = rawBase.indexOf('#');
+  const hash = sepIdx !== -1 ? rawBase.slice(sepIdx) : '';
+  const withoutHash = sepIdx !== -1 ? rawBase.slice(0, sepIdx) : rawBase;
+  const qIdx = withoutHash.indexOf('?');
+  const originPath = qIdx !== -1 ? withoutHash.slice(0, qIdx) : withoutHash;
+  const params = new URLSearchParams(qIdx !== -1 ? withoutHash.slice(qIdx + 1) : '');
+  const cleanBed = String(bedCode || '').trim();
+  if (cleanBed) {
+    params.set('mode', 'visor_por_cama');
+    params.set('bed', cleanBed);
+  } else if (!params.get('mode')) {
+    params.set('mode', 'central');
+  }
+  // Cache-buster único en cada apertura para evitar redirecciones 302 vencidas en Apps Script
+  params.set('_t', String(Date.now()));
+  return `${originPath}?${params.toString()}${hash}`;
+}
+
+interface LiveTelemetryBedData {
+  bed: string;
+  signalActive: boolean;
+  isMonitorActive: boolean;
+  lastTimestamp?: string;
+  modeTag?: string;
+  patientName?: string;
+  params: Record<string, string | number>;
+  paramMeta?: Record<string, { unit?: string; label?: string; alarm?: boolean | string }>;
+  ecgDiagStatus?: string;
+  source?: string;
+}
 
 const PRESENCE_STORAGE_KEY = 'hce_chat_presence_override_v1';
 const VOICE_MAX_SECONDS = 300;
@@ -483,10 +589,18 @@ export function MobileLauncherApp({
   }, [pageVisible, manualPresence, isTyping]);
 
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isIcqSoundMuted());
+  const [readMessageIds, setReadMessageIds] = useState<Set<string>>(() =>
+    loadReadMessageIds(config.userEmail)
+  );
+  const ackInFlightRef = useRef<Set<string>>(new Set());
   const prevSeenMessageIdsRef = useRef<Set<string>>(new Set());
   const initializedMessagesRef = useRef<boolean>(false);
   const prevOnlineEmailsRef = useRef<Set<string>>(new Set());
   const initializedPresenceRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setReadMessageIds(loadReadMessageIds(config.userEmail));
+  }, [config.userEmail]);
 
   // Grabación de mensajes de voz (hasta 5 minutos, almacenamiento por fragmentos en servidor)
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
@@ -502,14 +616,26 @@ export function MobileLauncherApp({
   const voiceTimerRef = useRef<number | null>(null);
   const voiceStreamRef = useRef<MediaStream | null>(null);
 
-  // Notificaciones, arranque automático y popup
+  // Notificaciones por tipo, arranque automático y seguimiento de novedades
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
   const [bootSyncStatus, setBootSyncStatus] = useState<string>('');
-  const [popupChallengeId, setPopupChallengeId] = useState<string | null>(null);
-  const [dismissedPopupIds, setDismissedPopupIds] = useState<Record<string, boolean>>({});
   const prevPendingIdsRef = useRef<Set<string>>(new Set());
+  const initializedPendingRef = useRef<boolean>(false);
+  const prevPatientIdsRef = useRef<Set<string>>(new Set());
+  const initializedPatientsRef = useRef<boolean>(false);
+  const forceDutyRefreshRef = useRef<boolean>(true);
+  const [highlightedApprovalId, setHighlightedApprovalId] = useState<string>('');
+
+  // Modal de telemetría real en vivo (reinicia estado en cada apertura)
+  const [telModalPatient, setTelModalPatient] = useState<LauncherPatientPreview | null>(null);
+  const [telModalLoading, setTelModalLoading] = useState<boolean>(false);
+  const [telModalError, setTelModalError] = useState<string>('');
+  const [telModalData, setTelModalData] = useState<LiveTelemetryBedData | null>(null);
+  const [telModalOpenUrl, setTelModalOpenUrl] = useState<string>('');
+  const telModalAbortRef = useRef<AbortController | null>(null);
+  const telModalSeqRef = useRef<number>(0);
 
   // Estado de vinculación inicial para teléfonos instalados (Android/iOS PWA)
   const [linkPasteInput, setLinkPasteInput] = useState<string>('');
@@ -529,59 +655,282 @@ export function MobileLauncherApp({
     });
   }, []);
 
-  const showPhonePopupNotification = useCallback(
-    async (item: { challengeId: string; deviceInfo: string; networkLabel: string }) => {
+  // Cargar preferencias de notificación específicas del usuario al cambiar correo
+  useEffect(() => {
+    if (!config.userEmail.trim()) return;
+    const saved = loadUserNotifPrefs(config.userEmail, {
+      notifyOnAuthRequest: config.notifyOnAuthRequest !== false,
+      notifyOnNewPatient: config.notifyOnNewPatient !== false,
+      notifyOnMessage: config.notifyOnMessage !== false,
+    });
+    if (
+      saved.notifyOnAuthRequest !== config.notifyOnAuthRequest ||
+      saved.notifyOnNewPatient !== config.notifyOnNewPatient ||
+      saved.notifyOnMessage !== config.notifyOnMessage
+    ) {
+      saveConfig(saved);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.userEmail]);
+
+  const updateNotifPref = useCallback(
+    async (key: keyof NotifPrefs, nextValue: boolean) => {
+      const nextPrefs: NotifPrefs = {
+        notifyOnAuthRequest: key === 'notifyOnAuthRequest' ? nextValue : config.notifyOnAuthRequest !== false,
+        notifyOnNewPatient: key === 'notifyOnNewPatient' ? nextValue : config.notifyOnNewPatient !== false,
+        notifyOnMessage: key === 'notifyOnMessage' ? nextValue : config.notifyOnMessage !== false,
+      };
+      saveConfig({ [key]: nextValue });
+      saveUserNotifPrefs(config.userEmail, nextPrefs);
+      if (nextValue && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        try {
+          const perm = await Notification.requestPermission();
+          setNotifPerm(perm);
+        } catch {
+          setNotifPerm(Notification.permission);
+        }
+      }
+    },
+    [config.notifyOnAuthRequest, config.notifyOnNewPatient, config.notifyOnMessage, config.userEmail, saveConfig]
+  );
+
+  const showSystemNotification = useCallback(
+    async (payload: {
+      title: string;
+      body: string;
+      tag: string;
+      kind: 'auth' | 'patient' | 'message';
+      challengeId?: string;
+      patientId?: string;
+      channelId?: string;
+      requireInteraction?: boolean;
+      actions?: Array<{ action: string; title: string }>;
+    }) => {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
       const opts = {
-        body: `${item.deviceInfo} · ${item.networkLabel}\nToca para autorizar o bloquear sin entrar al correo.`,
+        body: payload.body,
         icon: `${BASE_ASSET}pwa-192x192.png`,
         badge: `${BASE_ASSET}pwa-192x192.png`,
-        tag: `hce-auth-${item.challengeId}`,
+        tag: payload.tag,
         renotify: true,
-        requireInteraction: true,
+        requireInteraction: Boolean(payload.requireInteraction),
         data: {
-          challengeId: item.challengeId,
+          kind: payload.kind,
+          challengeId: payload.challengeId || '',
+          patientId: payload.patientId || '',
+          channelId: payload.channelId || '',
           openUrl: `${BASE_ASSET}?launcher=1`,
         },
-        actions: [
-          { action: 'approve', title: 'Sí, soy yo' },
-          { action: 'deny', title: 'No fui yo' },
-        ],
+        ...(payload.actions && payload.actions.length ? { actions: payload.actions } : {}),
       } as NotificationOptions;
       try {
         if ('serviceWorker' in navigator) {
           const reg = await navigator.serviceWorker.ready;
           if (reg && typeof reg.showNotification === 'function') {
-            await reg.showNotification(`HCE ${config.unitCode} · ¿Eres tú?`, opts);
+            await reg.showNotification(payload.title, opts);
             return;
           }
         }
       } catch {
-        // Fallback a Notification estándar si SW no está listo
+        // Fallback a Notification estándar
       }
       try {
-        new Notification(`HCE ${config.unitCode} · ¿Eres tú?`, {
-          body: `${item.deviceInfo} (${item.networkLabel})`,
+        new Notification(payload.title, {
+          body: payload.body,
           icon: `${BASE_ASSET}pwa-192x192.png`,
+          tag: payload.tag,
         });
       } catch {
         // Navegador móvil restringe Notification fuera de SW
       }
     },
-    [config.unitCode]
+    []
+  );
+
+  const showPhonePopupNotification = useCallback(
+    async (item: { challengeId: string; deviceInfo: string; networkLabel: string }) => {
+      await showSystemNotification({
+        title: `HCE ${config.unitCode} · Reactivación de acceso`,
+        body: `${item.deviceInfo} · ${item.networkLabel}\nToca para autorizar o bloquear fuera de la aplicación.`,
+        tag: `hce-auth-${item.challengeId}`,
+        kind: 'auth',
+        challengeId: item.challengeId,
+        requireInteraction: true,
+        actions: [
+          { action: 'approve', title: 'Sí, soy yo' },
+          { action: 'deny', title: 'No fui yo' },
+        ],
+      });
+    },
+    [config.unitCode, showSystemNotification]
   );
 
   const isStaticHost = !isExpressPreviewHost();
   const hasGasApi = /^https:\/\//i.test(config.gasApiUrl || '');
   const needsLinking = !config.userEmail.trim() || (isStaticHost && !hasGasApi);
 
+  const fetchLiveTelemetryForPatient = useCallback(
+    async (patient: LauncherPatientPreview) => {
+      if (telModalAbortRef.current) {
+        try {
+          telModalAbortRef.current.abort();
+        } catch {
+          // ignore abort errors
+        }
+      }
+      const seq = telModalSeqRef.current + 1;
+      telModalSeqRef.current = seq;
+      const ctrl = new AbortController();
+      telModalAbortRef.current = ctrl;
+
+      setTelModalLoading(true);
+      setTelModalError('');
+      setTelModalData(null);
+
+      const baseTelUrl = patient.telemetryBedUrl || summary?.telemetryUrl || DEFAULT_TELEMETRY_VIEWER_URL;
+      setTelModalOpenUrl(buildFreshTelemetryUrl(baseTelUrl, patient.bedCode));
+
+      try {
+        const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+        if (useGas) {
+          const qs = new URLSearchParams({
+            action: 'telemetryBed',
+            bed: patient.bedCode,
+            email: config.userEmail,
+            _t: String(Date.now()),
+          });
+          const url = `${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`;
+          const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+          const raw = await parseSafeJsonResponse<{
+            ok: boolean;
+            error?: string;
+            message?: string;
+            telemetryUrl?: string;
+            data?: LiveTelemetryBedData | null;
+          }>(res, true);
+          if (telModalSeqRef.current !== seq) return;
+          if (raw.telemetryUrl) {
+            setTelModalOpenUrl(buildFreshTelemetryUrl(raw.telemetryUrl, patient.bedCode));
+          }
+          if (!raw.ok) {
+            setTelModalError(raw.message || raw.error || 'No hay señal en vivo disponible para esta cama.');
+            return;
+          }
+          if (raw.data) {
+            setTelModalData(raw.data);
+          } else {
+            setTelModalError('El monitor de esta cama no reporta datos activos en este momento.');
+          }
+          return;
+        }
+
+        const qs = new URLSearchParams({
+          includeVitals: 'true',
+          includeEcgWave: 'false',
+          noCache: 'true',
+          _t: String(Date.now()),
+        });
+        const res = await fetch(`/api/uti-mindray/beds/${encodeURIComponent(patient.bedCode)}?${qs.toString()}`, {
+          signal: ctrl.signal,
+          cache: 'no-store',
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+          data?: {
+            bed?: string;
+            isMonitorActive?: boolean;
+            lastTimestamp?: string;
+            mode?: string;
+            patientInfo?: { name?: string };
+            lastData?: {
+              timestamp?: string;
+              modeTag?: string;
+              isMonitorActive?: boolean;
+              ecgDiagStatus?: string;
+              params?: Record<string, string | number>;
+              paramMeta?: Record<string, { unit?: string; label?: string; alarm?: boolean | string }>;
+            };
+          };
+        } | null;
+        if (telModalSeqRef.current !== seq) return;
+        if (!res.ok || !json || !json.ok || !json.data) {
+          setTelModalError(
+            (json && (json.message || json.error)) ||
+              'Sin lectura en vivo del servicio REST para esta cama. Puedes abrir el visor web completo.'
+          );
+          return;
+        }
+        const d = json.data;
+        const paramsObj = (d.lastData && d.lastData.params && typeof d.lastData.params === 'object')
+          ? d.lastData.params
+          : {};
+        setTelModalData({
+          bed: String(d.bed || patient.bedCode),
+          signalActive: Boolean(d.isMonitorActive || (d.lastData && d.lastData.isMonitorActive)),
+          isMonitorActive: Boolean(d.isMonitorActive || (d.lastData && d.lastData.isMonitorActive)),
+          lastTimestamp: (d.lastData && d.lastData.timestamp) || d.lastTimestamp || '',
+          modeTag: (d.lastData && d.lastData.modeTag) || d.mode || '',
+          patientName: (d.patientInfo && d.patientInfo.name) || patient.fullName,
+          params: paramsObj,
+          paramMeta: (d.lastData && d.lastData.paramMeta) || {},
+          ecgDiagStatus: (d.lastData && d.lastData.ecgDiagStatus) || '',
+          source: 'Central UTI Mindray (REST)',
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (telModalSeqRef.current !== seq) return;
+        setTelModalError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo conectar con la telemetría de esta cama. Intenta nuevamente.'
+        );
+      } finally {
+        if (telModalSeqRef.current === seq) {
+          setTelModalLoading(false);
+        }
+      }
+    },
+    [config.gasApiUrl, config.userEmail, summary?.telemetryUrl]
+  );
+
+  const openTelemetryViewerForPatient = useCallback(
+    (patient: LauncherPatientPreview) => {
+      setTelModalPatient(patient);
+      fetchLiveTelemetryForPatient(patient);
+    },
+    [fetchLiveTelemetryForPatient]
+  );
+
+  const closeTelemetryViewerModal = useCallback(() => {
+    telModalSeqRef.current += 1;
+    if (telModalAbortRef.current) {
+      try {
+        telModalAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+      telModalAbortRef.current = null;
+    }
+    setTelModalPatient(null);
+    setTelModalLoading(false);
+    setTelModalError('');
+    setTelModalData(null);
+    setTelModalOpenUrl('');
+  }, []);
+
   const fetchSummary = useCallback(
-    async (silent = false) => {
+    async (silent = false, options?: { refreshDuty?: boolean }) => {
       if (needsLinking) {
         setLoading(false);
         setRefreshing(false);
         setErrorMsg('');
         return;
+      }
+      const shouldRefreshDuty = Boolean(options?.refreshDuty || forceDutyRefreshRef.current);
+      if (shouldRefreshDuty) {
+        forceDutyRefreshRef.current = false;
       }
       if (!silent) setRefreshing(true);
       try {
@@ -593,11 +942,13 @@ export function MobileLauncherApp({
           email: config.userEmail,
           doctorName: isEmailPrefixName(config.userName, config.userEmail) ? '' : config.userName,
           presenceStatus,
+          ...(shouldRefreshDuty ? { refreshDuty: '1' } : {}),
+          _t: String(Date.now()),
         });
         const endpoint = useGas
           ? `${config.gasApiUrl}${config.gasApiUrl.includes('?') ? '&' : '?'}${qs.toString()}`
           : `/api/launcher/summary?${qs.toString()}`;
-        const res = await fetch(endpoint);
+        const res = await fetch(endpoint, { cache: 'no-store' });
         const rawData = await parseSafeJsonResponse<LauncherSummaryResponse>(res, useGas);
         if (!res.ok || !rawData.ok) {
           throw new Error(rawData.error || 'No se pudo consultar el resumen de la unidad.');
@@ -630,7 +981,7 @@ export function MobileLauncherApp({
         if (data.unitName && data.unitName !== config.unitName) {
           patch.unitName = data.unitName;
         }
-        if (data.logoUrl && (/^(https:\/\/|data:image\/)/i.test(data.logoUrl))) {
+        if (data.logoUrl && /^(https:\/\/|data:image\/)/i.test(data.logoUrl)) {
           const usableLogo = resolveClinicLogoUrl(data.logoUrl);
           if (usableLogo !== config.logoUrl) {
             patch.logoUrl = usableLogo;
@@ -647,22 +998,70 @@ export function MobileLauncherApp({
           saveConfig(patch);
         }
 
-        // Detectar mensajes nuevos y transiciones online para tonos clásicos ICQ
+        const isAppMinimized =
+          typeof document !== 'undefined' && (document.hidden || document.visibilityState !== 'visible');
+
+        // Detectar nuevos pacientes ingresados y emitir notificación en el teléfono si el usuario lo permite
+        const curPatients = Array.isArray(data.patientsPreview) ? data.patientsPreview : [];
+        const curPatientIds = new Set(curPatients.map((p) => p.id));
+        if (initializedPatientsRef.current) {
+          const newlyAdmitted = curPatients.filter((p) => p.id && !prevPatientIdsRef.current.has(p.id));
+          if (newlyAdmitted.length > 0 && config.notifyOnNewPatient !== false) {
+            const first = newlyAdmitted[0];
+            playIcqSound('online');
+            await showSystemNotification({
+              title: newlyAdmitted.length === 1
+                ? `Nuevo ingreso · ${first.bedCode}`
+                : `${newlyAdmitted.length} nuevos ingresos en ${config.unitCode}`,
+              body: newlyAdmitted.length === 1
+                ? `${first.fullName} · Condición: ${first.severity}`
+                : newlyAdmitted.map((x) => `${x.bedCode}: ${x.fullName}`).join(' · ').slice(0, 140),
+              tag: `hce-patient-${first.id}`,
+              kind: 'patient',
+              patientId: first.id,
+            });
+          }
+        } else {
+          initializedPatientsRef.current = true;
+        }
+        prevPatientIdsRef.current = curPatientIds;
+
+        // Detectar mensajes nuevos, reproducir tono y enviar notificación si está habilitada
         const incomingMsgs = Array.isArray(data.messages) ? data.messages : [];
         const currentMsgIds = new Set(incomingMsgs.map((m) => m.id));
         if (initializedMessagesRef.current) {
           let hasNewUrgent = false;
           let hasNewRegular = false;
+          let latestNewIncoming: LauncherMessage | null = null;
           for (const m of incomingMsgs) {
             if (!prevSeenMessageIdsRef.current.has(m.id)) {
               if (!isOwnMessage(m, nextEmail, config.userName || data.resolvedName || '')) {
                 if (m.priority === 'urgent') hasNewUrgent = true;
                 else hasNewRegular = true;
+                if (!latestNewIncoming) latestNewIncoming = m;
               }
             }
           }
           if (hasNewUrgent) playIcqSound('urgent');
           else if (hasNewRegular) playIcqSound('incoming');
+
+          if (latestNewIncoming && config.notifyOnMessage !== false) {
+            const viewingSameChat =
+              !isAppMinimized &&
+              section === 'messages' &&
+              (latestNewIncoming.channelId || 'general') === activeChatId;
+            if (!viewingSameChat) {
+              const titlePrefix = latestNewIncoming.priority === 'urgent' ? 'Mensaje URGENTE' : 'Nuevo mensaje';
+              await showSystemNotification({
+                title: `${titlePrefix} · ${latestNewIncoming.senderName}`,
+                body: (latestNewIncoming.body || 'Nota de voz').slice(0, 140),
+                tag: `hce-msg-${latestNewIncoming.channelId || 'general'}`,
+                kind: 'message',
+                channelId: latestNewIncoming.channelId || 'general',
+                requireInteraction: latestNewIncoming.priority === 'urgent',
+              });
+            }
+          }
         } else {
           initializedMessagesRef.current = true;
         }
@@ -690,18 +1089,31 @@ export function MobileLauncherApp({
         }
         prevOnlineEmailsRef.current = currentOnline;
 
-        // Abrir popup emergente en el teléfono y disparar notificación nativa al llegar nueva solicitud
+        // Solicitudes de reactivación de acceso:
+        // - App ABIERTA: NO popup ni notificación del sistema; SOLO sonido y atención en la sección Accesos.
+        // - App MINIMIZADA: popup del sistema para autorizar fuera de la aplicación.
         const currentIds = new Set(data.pendingApprovals.map((p) => p.challengeId));
-        for (const item of data.pendingApprovals) {
-          if (!prevPendingIdsRef.current.has(item.challengeId)) {
-            setPopupChallengeId(item.challengeId);
-            if (config.notifyOnAuthRequest) {
-              showPhonePopupNotification(item);
+        if (initializedPendingRef.current) {
+          for (const item of data.pendingApprovals) {
+            if (!prevPendingIdsRef.current.has(item.challengeId)) {
+              if (isAppMinimized) {
+                if (config.notifyOnAuthRequest !== false) {
+                  await showPhonePopupNotification(item);
+                }
+              } else {
+                playIcqSound('urgent');
+                setHighlightedApprovalId(item.challengeId);
+              }
             }
           }
+        } else {
+          initializedPendingRef.current = true;
+          if (data.pendingApprovals.length > 0 && !isAppMinimized) {
+            setHighlightedApprovalId(data.pendingApprovals[0].challengeId);
+          }
         }
-        if (popupChallengeId && !currentIds.has(popupChallengeId)) {
-          setPopupChallengeId(null);
+        if (highlightedApprovalId && !currentIds.has(highlightedApprovalId)) {
+          setHighlightedApprovalId('');
         }
         prevPendingIdsRef.current = currentIds;
       } catch (err) {
@@ -725,10 +1137,15 @@ export function MobileLauncherApp({
       config.userEmail,
       config.userName,
       config.notifyOnAuthRequest,
+      config.notifyOnNewPatient,
+      config.notifyOnMessage,
       presenceStatus,
-      popupChallengeId,
+      section,
+      activeChatId,
+      highlightedApprovalId,
       saveConfig,
       showPhonePopupNotification,
+      showSystemNotification,
     ]
   );
 
@@ -740,9 +1157,13 @@ export function MobileLauncherApp({
       if (msg.type === 'HCE_OPEN_APPROVALS' || msg.type === 'HCE_VERIFY_NOTIFICATION_ACTION') {
         setSection('approvals');
         if (msg.challengeId) {
-          setPopupChallengeId(String(msg.challengeId));
-          setDismissedPopupIds((prev) => ({ ...prev, [String(msg.challengeId)]: false }));
+          setHighlightedApprovalId(String(msg.challengeId));
         }
+      } else if (msg.type === 'HCE_OPEN_MESSAGES') {
+        if (msg.channelId) setActiveChatId(String(msg.channelId));
+        setSection('messages');
+      } else if (msg.type === 'HCE_OPEN_HOME') {
+        setSection('home');
       } else if (msg.type === 'HCE_BACKGROUND_SYNC_TICK') {
         fetchSummary(true);
       }
@@ -758,58 +1179,10 @@ export function MobileLauncherApp({
   }, [fetchSummary]);
 
   const badgeCount = summary ? summary.activeBadgeCount : 0;
-  const msgAlertCount = summary ? (summary.unreadMessages || 0) + (summary.activeAlertsCount || 0) : 0;
-  const hasHomeActivity = badgeCount > 0 || msgAlertCount > 0;
+  const activeAlertsCount = summary?.activeAlertsCount || 0;
+  const hasHomeActivity = badgeCount > 0 || activeAlertsCount > 0;
 
-  // Regenerar icono PNG dinámico (con punto rojo cuando hay mensajes o pacientes) y sincronizar Badging API + manifest
-  useEffect(() => {
-    let active = true;
-    const effectiveLogo = resolveClinicLogoUrl(config.logoUrl);
-    renderLauncherIconDataUrl({
-      logoUrl: effectiveLogo,
-      fallbackLogoUrl: DEFAULT_CLINIC_LOGO_URL,
-      unitCode: config.unitCode,
-      badgeCount,
-      hasDot: msgAlertCount > 0,
-      showBadge: config.showBadge,
-      size: 512,
-      primaryColor: config.primaryColor,
-      accentColor: config.accentColor,
-    })
-      .then((url) => {
-        if (!active) return;
-        setIconPreviewUrl(url);
-        updateDynamicHeadIcons(
-          url,
-          config.unitCode,
-          config.showBadge ? (badgeCount > 0 ? badgeCount : msgAlertCount > 0 ? 1 : 0) : 0
-        );
-      })
-      .catch(() => {
-        if (active) setIconPreviewUrl(`${BASE_ASSET}pwa-512x512.png`);
-      });
-
-    updateDynamicManifestLink(config.unitCode, config.unitName, config.badgeMode, isStaticHost || hasGasApi);
-    syncNativeAppBadge(badgeCount > 0 ? badgeCount : (msgAlertCount > 0 ? 1 : 0), config.showBadge).then((ok) => {
-      if (active) setBadgeApiSupported(ok);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    config.logoUrl,
-    config.unitCode,
-    config.unitName,
-    config.badgeMode,
-    config.showBadge,
-    config.primaryColor,
-    config.accentColor,
-    badgeCount,
-    msgAlertCount,
-    isStaticHost,
-    hasGasApi,
-  ]);
+  // El icono dinámico PNG y el badge nativo se sincronizan más abajo usando unreadMessagesCount.
 
   const handleToggleAutoLaunch = async () => {
     const nextVal = !config.autoLaunchOnBoot;
@@ -879,8 +1252,8 @@ export function MobileLauncherApp({
                 : 'Acceso bloqueado correctamente.',
           },
         }));
-        if (popupChallengeId === challengeId) {
-          setPopupChallengeId(null);
+        if (highlightedApprovalId === challengeId) {
+          setHighlightedApprovalId('');
         }
         window.setTimeout(() => fetchSummary(true), 500);
       } else {
@@ -905,7 +1278,72 @@ export function MobileLauncherApp({
     }
   };
 
+  const persistAckMessages = useCallback(
+    async (ids: string[]) => {
+      const cleanIds = Array.from(new Set(ids.map((x) => String(x || '').trim()).filter(Boolean)));
+      if (!cleanIds.length) return;
+      setReadMessageIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const id of cleanIds) {
+          if (!next.has(id)) {
+            next.add(id);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        saveReadMessageIds(config.userEmail, next);
+        return next;
+      });
+      setSummary((prev) => {
+        if (!prev) return prev;
+        const idSet = new Set(cleanIds);
+        const nextMsgs = prev.messages.map((m) => (idSet.has(m.id) ? { ...m, isRead: true } : m));
+        return { ...prev, messages: nextMsgs };
+      });
+      const toSend = cleanIds.filter((id) => !ackInFlightRef.current.has(id));
+      if (!toSend.length) return;
+      toSend.forEach((id) => ackInFlightRef.current.add(id));
+      try {
+        const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
+        if (useGas) {
+          await fetch(config.gasApiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'launcherAck',
+              type: 'message',
+              id: toSend[0],
+              ids: toSend,
+              email: config.userEmail,
+            }),
+          });
+        } else {
+          await fetch('/api/launcher/messages/ack', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              type: 'message',
+              id: toSend[0],
+              ids: toSend,
+              email: config.userEmail,
+            }),
+          });
+        }
+      } catch {
+        // Silencioso; ya quedó marcado localmente como leído
+      } finally {
+        toSend.forEach((id) => ackInFlightRef.current.delete(id));
+      }
+    },
+    [config.gasApiUrl, config.userEmail]
+  );
+
   const handleAck = async (type: 'message' | 'alert', id: string) => {
+    if (type === 'message') {
+      await persistAckMessages([id]);
+      return;
+    }
     try {
       const useGas = /^https:\/\//i.test(config.gasApiUrl || '');
       if (useGas) {
@@ -1303,6 +1741,14 @@ export function MobileLauncherApp({
         ? config.userName
         : summary?.resolvedName || '';
 
+    const isMsgUnreadForMe = (m: LauncherMessage): boolean => {
+      if (!m || !m.id) return false;
+      if (isOwnMessage(m, myEmailLower, myNameDisplay)) return false;
+      if (m.isRead) return false;
+      if (readMessageIds.has(m.id)) return false;
+      return true;
+    };
+
     const list: Array<{
       id: string;
       kind: 'general' | 'patient' | 'dm';
@@ -1318,7 +1764,7 @@ export function MobileLauncherApp({
         kind: 'general',
         title: `Chat General ${config.unitCode}`,
         subtitle: 'Equipo completo de la unidad',
-        count: msgs.filter((m) => (m.channelId || 'general') === 'general').length,
+        count: msgs.filter((m) => (m.channelId || 'general') === 'general' && isMsgUnreadForMe(m)).length,
       },
     ];
 
@@ -1328,7 +1774,7 @@ export function MobileLauncherApp({
         kind: 'patient',
         title: p.fullName || 'Paciente',
         subtitle: p.bedCode,
-        count: msgs.filter((m) => m.channelId === p.id).length,
+        count: msgs.filter((m) => m.channelId === p.id && isMsgUnreadForMe(m)).length,
         phone: p.doctorPhone || p.companionPhone || '',
         secondaryPhone: p.doctorPhone && p.companionPhone ? p.companionPhone : '',
       });
@@ -1398,7 +1844,7 @@ export function MobileLauncherApp({
         kind: 'dm',
         title,
         subtitle: contact?.role || 'Mensaje directo',
-        count: chMsgs.length,
+        count: chMsgs.filter(isMsgUnreadForMe).length,
         phone: contact?.phone || '',
         onlineStatus: contact?.onlineStatus || 'offline',
       });
@@ -1413,7 +1859,7 @@ export function MobileLauncherApp({
           kind: 'dm',
           title: selectedStaffForDm.name,
           subtitle: selectedStaffForDm.role || 'Mensaje directo',
-          count: msgs.filter((x) => x.channelId === dmId).length,
+          count: msgs.filter((x) => x.channelId === dmId && isMsgUnreadForMe(x)).length,
           phone: selectedStaffForDm.phone || '',
           onlineStatus: selectedStaffForDm.onlineStatus || 'offline',
         });
@@ -1421,7 +1867,83 @@ export function MobileLauncherApp({
     }
 
     return list;
-  }, [summary, config.unitCode, config.userEmail, config.userName, selectedStaffForDm, allTeamContacts]);
+  }, [summary, config.unitCode, config.userEmail, config.userName, selectedStaffForDm, allTeamContacts, readMessageIds]);
+
+  const unreadMessagesCount = useMemo(
+    () => chatChannels.reduce((acc, ch) => acc + (ch.count || 0), 0),
+    [chatChannels]
+  );
+  const unreadAllIds = useMemo(() => {
+    const channelIdSet = new Set(chatChannels.map((c) => c.id));
+    const myEmailLower = String(config.userEmail || '').trim().toLowerCase();
+    const myNameDisplay =
+      config.userName && !isEmailPrefixName(config.userName, config.userEmail)
+        ? config.userName
+        : summary?.resolvedName || '';
+    return (summary?.messages || [])
+      .filter((m) => {
+        if (!m || !m.id) return false;
+        const chId = m.channelId || 'general';
+        if (!channelIdSet.has(chId)) return false;
+        if (isOwnMessage(m, myEmailLower, myNameDisplay)) return false;
+        if (m.isRead || readMessageIds.has(m.id)) return false;
+        return true;
+      })
+      .map((m) => m.id);
+  }, [summary, chatChannels, config.userEmail, config.userName, readMessageIds]);
+  const msgAlertCount = unreadMessagesCount;
+
+  // Regenerar icono PNG dinámico (con punto rojo cuando hay mensajes nuevos o alertas) y sincronizar Badging API + manifest
+  useEffect(() => {
+    let active = true;
+    const effectiveLogo = resolveClinicLogoUrl(config.logoUrl);
+    const hasUnreadDot = unreadMessagesCount > 0 || activeAlertsCount > 0;
+    renderLauncherIconDataUrl({
+      logoUrl: effectiveLogo,
+      fallbackLogoUrl: DEFAULT_CLINIC_LOGO_URL,
+      unitCode: config.unitCode,
+      badgeCount,
+      hasDot: hasUnreadDot,
+      showBadge: config.showBadge,
+      size: 512,
+      primaryColor: config.primaryColor,
+      accentColor: config.accentColor,
+    })
+      .then((url) => {
+        if (!active) return;
+        setIconPreviewUrl(url);
+        updateDynamicHeadIcons(
+          url,
+          config.unitCode,
+          config.showBadge ? (badgeCount > 0 ? badgeCount : hasUnreadDot ? 1 : 0) : 0
+        );
+      })
+      .catch(() => {
+        if (active) setIconPreviewUrl(`${BASE_ASSET}pwa-512x512.png`);
+      });
+
+    updateDynamicManifestLink(config.unitCode, config.unitName, config.badgeMode, isStaticHost || hasGasApi);
+    syncNativeAppBadge(badgeCount > 0 ? badgeCount : (hasUnreadDot ? 1 : 0), config.showBadge).then((ok) => {
+      if (active) setBadgeApiSupported(ok);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    config.logoUrl,
+    config.unitCode,
+    config.unitName,
+    config.badgeMode,
+    config.showBadge,
+    config.primaryColor,
+    config.accentColor,
+    badgeCount,
+    unreadMessagesCount,
+    activeAlertsCount,
+    isStaticHost,
+    hasGasApi,
+  ]);
 
   // Si un paciente egresa, volver automáticamente al Chat General
   useEffect(() => {
@@ -1439,6 +1961,38 @@ export function MobileLauncherApp({
     const msgs = summary?.messages || [];
     return msgs.filter((m) => (m.channelId || 'general') === activeChatId);
   }, [summary, activeChatId]);
+
+  // Al abrir un canal con la app visible, marcar automáticamente los mensajes nuevos entrantes como leídos
+  useEffect(() => {
+    if (section !== 'messages' || !pageVisible) return;
+    if (!visibleChannelMessages.length) return;
+    const myEmailLower = String(config.userEmail || '').trim().toLowerCase();
+    const myNameDisplay =
+      config.userName && !isEmailPrefixName(config.userName, config.userEmail)
+        ? config.userName
+        : summary?.resolvedName || '';
+    const unreadInOpenChannel = visibleChannelMessages
+      .filter((m) => {
+        if (!m || !m.id) return false;
+        if (isOwnMessage(m, myEmailLower, myNameDisplay)) return false;
+        if (m.isRead || readMessageIds.has(m.id)) return false;
+        return true;
+      })
+      .map((m) => m.id);
+    if (unreadInOpenChannel.length > 0) {
+      void persistAckMessages(unreadInOpenChannel);
+    }
+  }, [
+    section,
+    pageVisible,
+    activeChatId,
+    visibleChannelMessages,
+    config.userEmail,
+    config.userName,
+    summary?.resolvedName,
+    readMessageIds,
+    persistAckMessages,
+  ]);
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1606,7 +2160,7 @@ export function MobileLauncherApp({
         label: 'Inicio',
         icon: Home,
         count: 0,
-        hasDot: hasHomeActivity,
+        hasDot: hasHomeActivity || unreadMessagesCount > 0,
       },
       {
         key: 'approvals' as LauncherSection,
@@ -1619,12 +2173,12 @@ export function MobileLauncherApp({
         key: 'messages' as LauncherSection,
         label: 'Mensajes',
         icon: MessageSquare,
-        count: (summary?.unreadMessages || 0) + (summary?.activeAlertsCount || 0),
-        hasDot: false,
+        count: unreadMessagesCount,
+        hasDot: unreadMessagesCount === 0 && activeAlertsCount > 0,
       },
       { key: 'settings' as LauncherSection, label: 'Ajustes', icon: Settings, count: 0, hasDot: false },
     ],
-    [summary, hasHomeActivity]
+    [summary, hasHomeActivity, unreadMessagesCount, activeAlertsCount]
   );
 
   const dutyStaffList = summary?.dutyStaff || [];
@@ -1706,8 +2260,8 @@ export function MobileLauncherApp({
 
             <button
               type="button"
-              onClick={() => fetchSummary(false)}
-              aria-label="Actualizar datos"
+              onClick={() => fetchSummary(false, { refreshDuty: true })}
+              aria-label="Actualizar datos y guardia del día"
               className="min-h-[44px] min-w-[44px] rounded-full hover:bg-white/10 flex items-center justify-center"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
@@ -2208,7 +2762,7 @@ export function MobileLauncherApp({
                     <div className="text-lg font-display font-bold text-[#0D9488] tabular-nums">
                       {msgAlertCount}
                     </div>
-                    <div className="text-[11px] text-slate-500">Avisos</div>
+                    <div className="text-[11px] text-slate-500">Mensajes nuevos</div>
                   </div>
                 </div>
               </div>
@@ -2227,73 +2781,65 @@ export function MobileLauncherApp({
                 </div>
                 {summary && summary.patientsPreview.length > 0 ? (
                   <ul className="divide-y divide-slate-100">
-                    {summary.patientsPreview.map((p) => (
-                      <li
-                        key={p.id}
-                        className="px-5 min-h-[60px] py-2 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-9 h-9 rounded-full bg-slate-100 text-[#0B2D52] text-xs font-bold flex items-center justify-center shrink-0">
-                            {p.initials}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold text-slate-900 truncate">
-                              {p.bedCode} · {p.fullName}
+                    {summary.patientsPreview.map((p) => {
+                      const condColor =
+                        p.severity === 'Crítico'
+                          ? 'text-red-700 bg-red-50 border-red-200'
+                          : p.severity === 'Vigilancia'
+                          ? 'text-amber-700 bg-amber-50 border-amber-200'
+                          : 'text-emerald-700 bg-emerald-50 border-emerald-200';
+                      const vigilanciaLabel = p.careLevel
+                        ? `${p.careLevel}${p.ventilated ? ' · Ventilado' : ' · Espontáneo'}`
+                        : p.ventilated
+                        ? 'Vigilancia estrecha · Ventilado (VM)'
+                        : 'Vigilancia clínica · Sin VM';
+                      return (
+                        <li
+                          key={p.id}
+                          className="px-5 py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span className="text-xs font-mono font-bold text-[#0B2D52] shrink-0">
+                                {p.bedCode}
+                              </span>
+                              <span className="text-sm font-bold text-slate-900 break-words">
+                                {p.fullName}
+                              </span>
                             </div>
-                            <div className="text-xs text-slate-500">
-                              {p.ventilated ? 'Soporte ventilatorio' : 'Sin ventilación invasiva'}
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                              <span className="text-slate-600">{vigilanciaLabel}</span>
+                              <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${condColor}`}>
+                                {p.severity}
+                              </span>
                             </div>
                           </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className={`text-xs font-semibold mr-1 ${
-                              p.severity === 'Crítico'
-                                ? 'text-red-700'
-                                : p.severity === 'Vigilancia'
-                                ? 'text-amber-700'
-                                : 'text-emerald-700'
-                            }`}
-                          >
-                            {p.severity}
-                          </span>
-                          {(p.doctorPhone || p.companionPhone) && (
-                            <a
-                              href={buildTelHref(p.doctorPhone || p.companionPhone || '')}
-                              aria-label={`Llamar contacto de ${p.fullName}`}
-                              className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] flex items-center justify-center"
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openTelemetryViewerForPatient(p)}
+                              title={`Ver telemetría EKG de ${p.bedCode}`}
+                              aria-label={`Ver telemetría de ${p.fullName} (${p.bedCode})`}
+                              className="min-h-[40px] min-w-[40px] rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[#0F766E] flex items-center justify-center"
                             >
-                              <Phone className="w-4 h-4" />
-                            </a>
-                          )}
-                          {(p.doctorPhone || p.companionPhone) && (
-                            <a
-                              href={buildWhatsAppHref(
-                                p.doctorPhone || p.companionPhone || '',
-                                `Hola, consulta sobre ${p.bedCode} · ${p.fullName} (HCE ${config.unitCode}).`
-                              )}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label={`WhatsApp contacto de ${p.fullName}`}
-                              className="min-h-[36px] min-w-[36px] rounded-xl bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center"
+                              <Activity className="w-4 h-4" strokeWidth={2.2} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveChatId(p.id);
+                                setSection('messages');
+                              }}
+                              title={`Mensaje interno al chat de ${p.fullName}`}
+                              aria-label={`Abrir chat de ${p.fullName}`}
+                              className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] flex items-center justify-center"
                             >
-                              <WhatsAppLogoSvg className="w-4 h-4" />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveChatId(p.id);
-                              setSection('messages');
-                            }}
-                            aria-label={`Abrir chat de ${p.fullName}`}
-                            className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] flex items-center justify-center"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </li>
-                    ))}
+                              <MessageSquare className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <div className="p-6 text-center text-xs text-slate-500">
@@ -2538,14 +3084,26 @@ export function MobileLauncherApp({
                 {/* Selector de salas: General + 1 chat único por cama ocupada + Directos */}
                 <div className="bg-white border border-slate-200 rounded-3xl p-4 shadow-sm space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="font-display text-sm font-bold text-slate-900">
-                      Canales clínicos ({config.unitCode})
-                    </h2>
-                    <span className="text-[11px] text-slate-500">
-                      1 chat por cama ocupada · sincronizado con el visor web
-                    </span>
+                    <div>
+                      <h2 className="font-display text-sm font-bold text-slate-900">
+                        Canales clínicos ({config.unitCode})
+                      </h2>
+                      <div className="text-[11px] text-slate-500">
+                        1 chat por cama ocupada · {unreadMessagesCount > 0 ? `${unreadMessagesCount} mensaje(s) nuevo(s)` : 'Sin mensajes nuevos'}
+                      </div>
+                    </div>
+                    {unreadAllIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void persistAckMessages(unreadAllIds)}
+                        className="min-h-[34px] px-3 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-[#0D9488] text-xs font-bold flex items-center gap-1 shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Marcar leídos</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-col gap-2 w-full">
                     {chatChannels.map((ch) => {
                       const isSelected = ch.id === activeChatId;
                       return (
@@ -2556,42 +3114,40 @@ export function MobileLauncherApp({
                             setActiveChatId(ch.id);
                             setMsgFeedback('');
                           }}
-                          className={`min-h-[44px] px-3 py-1.5 rounded-2xl border text-left transition-colors flex items-center gap-2 ${
+                          className={`w-full min-h-[48px] px-3.5 py-2 rounded-2xl border text-left transition-colors flex items-center justify-between gap-2 ${
                             isSelected
                               ? 'bg-[#0B2D52] border-[#0B2D52] text-white'
                               : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
                           }`}
                         >
-                          {ch.kind === 'dm' && (
-                            <StatusDot status={ch.onlineStatus || 'offline'} className="w-2.5 h-2.5" />
-                          )}
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold leading-tight truncate max-w-[200px]">
-                              {ch.kind === 'patient'
-                                ? `${ch.subtitle} · ${ch.title}`
-                                : ch.kind === 'dm'
-                                ? `Directo · ${ch.title}`
-                                : ch.title}
-                            </div>
-                            <div
-                              className={`text-[10px] leading-tight truncate ${
-                                isSelected ? 'text-sky-200' : 'text-slate-500'
-                              }`}
-                            >
-                              {ch.kind === 'patient'
-                                ? 'Chat clínico del paciente'
-                                : ch.subtitle}
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {ch.kind === 'dm' && (
+                              <StatusDot status={ch.onlineStatus || 'offline'} className="w-2.5 h-2.5" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold leading-tight truncate">
+                                {ch.kind === 'patient'
+                                  ? `${ch.subtitle} · ${ch.title}`
+                                  : ch.kind === 'dm'
+                                  ? `Directo · ${ch.title}`
+                                  : ch.title}
+                              </div>
+                              <div
+                                className={`text-[10px] leading-tight truncate mt-0.5 ${
+                                  isSelected ? 'text-sky-200' : 'text-slate-500'
+                                }`}
+                              >
+                                {ch.kind === 'patient'
+                                  ? 'Chat clínico del paciente'
+                                  : ch.subtitle}
+                              </div>
                             </div>
                           </div>
                           {ch.count > 0 && (
                             <span
-                              className={`min-w-[20px] h-[20px] px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums ${
-                                isSelected
-                                  ? 'bg-[#0D9488] text-white'
-                                  : 'bg-slate-200 text-slate-800'
-                              }`}
+                              className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0"
                             >
-                              {ch.count}
+                              {ch.count > 99 ? '99+' : ch.count}
                             </span>
                           )}
                         </button>
@@ -2599,13 +3155,13 @@ export function MobileLauncherApp({
                     })}
                   </div>
 
-                  {/* Personal del equipo con viñeta circular de estado e íconos sin texto para teléfono y WhatsApp */}
+                  {/* Personal del equipo (ancho uniforme completo) con viñeta circular de estado e íconos sin texto para teléfono y WhatsApp */}
                   {allTeamContacts.length > 0 && (
                     <div className="border-t border-slate-100 pt-3 space-y-2">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                         Personal del equipo
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-col gap-2 w-full">
                         {allTeamContacts.map((member) => {
                           const symId = makeDmChannelId(config.userEmail, member);
                           const memberTel = buildTelHref(member.phone || '');
@@ -2616,7 +3172,7 @@ export function MobileLauncherApp({
                           return (
                             <div
                               key={member.id || member.email || member.name}
-                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1"
+                              className="w-full min-h-[46px] flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5"
                             >
                               <button
                                 type="button"
@@ -2625,36 +3181,43 @@ export function MobileLauncherApp({
                                   setActiveChatId(symId);
                                   setMsgFeedback('');
                                 }}
-                                className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 hover:text-[#0B2D52] pr-1"
+                                className="flex items-center gap-2 text-left text-xs font-semibold text-slate-800 hover:text-[#0B2D52] min-w-0 flex-1"
                               >
                                 <StatusDot
                                   status={member.onlineStatus || 'offline'}
                                   className="w-2.5 h-2.5"
                                 />
-                                <span className="truncate max-w-[140px]">{member.name}</span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate font-bold">{member.name}</div>
+                                  <div className="truncate text-[10px] font-normal text-slate-500">
+                                    {member.role}{member.isOnDutyToday ? ' · Guardia hoy' : ''}
+                                  </div>
+                                </div>
                               </button>
-                              {memberTel && (
-                                <a
-                                  href={memberTel}
-                                  title={`Llamar a ${member.name}`}
-                                  aria-label={`Llamar a ${member.name}`}
-                                  className="w-7 h-7 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[#0B2D52] flex items-center justify-center"
-                                >
-                                  <Phone className="w-3.5 h-3.5" />
-                                </a>
-                              )}
-                              {memberWa && (
-                                <a
-                                  href={memberWa}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title={`WhatsApp a ${member.name}`}
-                                  aria-label={`WhatsApp a ${member.name}`}
-                                  className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center"
-                                >
-                                  <WhatsAppLogoSvg className="w-4 h-4" />
-                                </a>
-                              )}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {memberTel && (
+                                  <a
+                                    href={memberTel}
+                                    title={`Llamar a ${member.name}`}
+                                    aria-label={`Llamar a ${member.name}`}
+                                    className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[#0B2D52] flex items-center justify-center"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                                {memberWa && (
+                                  <a
+                                    href={memberWa}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`WhatsApp a ${member.name}`}
+                                    aria-label={`WhatsApp a ${member.name}`}
+                                    className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 flex items-center justify-center"
+                                  >
+                                    <WhatsAppLogoSvg className="w-4 h-4" />
+                                  </a>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -2755,7 +3318,7 @@ export function MobileLauncherApp({
                                   </span>
                                 )}
                               </div>
-                              {!m.isRead && !outgoing && (
+                              {!m.isRead && !outgoing && !readMessageIds.has(m.id) && (
                                 <button
                                   type="button"
                                   onClick={() => handleAck('message', m.id)}
@@ -3060,8 +3623,8 @@ export function MobileLauncherApp({
             </div>
 
             <aside className="lg:col-span-5 space-y-5">
-              {/* Notificaciones */}
-              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-3">
+              {/* Notificaciones con permiso del teléfono y preferencias individuales por tipo */}
+              <section className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
                 <div className="flex items-center gap-2">
                   <Bell className="w-4 h-4 text-[#0B2D52]" />
                   <h2 className="font-display text-base font-bold text-slate-900">
@@ -3069,8 +3632,9 @@ export function MobileLauncherApp({
                   </h2>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Recibe un aviso cuando llegue una nueva solicitud de reapertura de sesión desde
-                  una computadora de escritorio.
+                  Elige qué notificaciones quieres recibir en tu equipo. Las solicitudes de
+                  reactivación de acceso solo muestran popup del sistema cuando la app está
+                  minimizada; si está abierta solo reproducen sonido.
                 </p>
                 <button
                   type="button"
@@ -3078,11 +3642,56 @@ export function MobileLauncherApp({
                   className="min-h-[44px] w-full rounded-xl bg-[#0B2D52] hover:bg-[#071F3A] text-white text-xs font-bold"
                 >
                   {notifPerm === 'granted'
-                    ? 'Notificaciones activas en este equipo'
+                    ? 'Permiso de notificaciones activo'
                     : notifPerm === 'denied'
                     ? 'Permiso bloqueado en el navegador'
-                    : 'Activar notificaciones popup'}
+                    : 'Activar permisos de notificación'}
                 </button>
+
+                <div className="divide-y divide-slate-100 border-t border-slate-100 pt-1">
+                  {[
+                    {
+                      key: 'notifyOnNewPatient' as const,
+                      title: 'Nuevo ingreso de paciente',
+                      desc: 'Avisa en el teléfono cuando se ingresa un paciente en la unidad.',
+                      enabled: config.notifyOnNewPatient !== false,
+                    },
+                    {
+                      key: 'notifyOnMessage' as const,
+                      title: 'Mensajes recibidos',
+                      desc: 'Avisa al llegar mensajes nuevos o urgentes del equipo clínico.',
+                      enabled: config.notifyOnMessage !== false,
+                    },
+                    {
+                      key: 'notifyOnAuthRequest' as const,
+                      title: 'Reactivación de acceso',
+                      desc: 'Popup del sistema solo si la app está minimizada; sonido si está abierta.',
+                      enabled: config.notifyOnAuthRequest !== false,
+                    },
+                  ].map((item) => (
+                    <div key={item.key} className="py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900">{item.title}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{item.desc}</div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.enabled}
+                        onClick={() => updateNotifPref(item.key, !item.enabled)}
+                        className={`min-h-[30px] w-11 rounded-full p-0.5 transition-colors shrink-0 ${
+                          item.enabled ? 'bg-[#0D9488]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`block w-6 h-6 rounded-full bg-white shadow transition-transform ${
+                            item.enabled ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </section>
 
               {/* Conexión gratuita directa a AppMovilPuente.gs /exec */}
@@ -3125,96 +3734,134 @@ export function MobileLauncherApp({
         )}
       </main>
 
-      {/* Popup emergente automático en el teléfono para aprobar sin abrir el correo */}
-      {(() => {
-        const activePopup =
-          popupChallengeId && summary
-            ? summary.pendingApprovals.find(
-                (p) => p.challengeId === popupChallengeId && !dismissedPopupIds[p.challengeId]
-              )
-            : null;
-        if (!activePopup) return null;
-        const popBusy = respondingId === activePopup.challengeId;
-        const popFeedback = approvalFeedback[activePopup.challengeId];
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Solicitud de autorización de escritorio"
-            className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          >
-            <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl border border-slate-200">
-              <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto" />
-              <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#DC2626] text-white flex items-center justify-center shrink-0">
-                  <ShieldAlert className="w-5 h-5" />
+      {/* Modal de Telemetría Real en Vivo (reinicio limpio en cada apertura, sin datos ficticios) */}
+      {telModalPatient && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Telemetría de ${telModalPatient.bedCode}`}
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl border border-slate-200 max-h-[88vh] overflow-y-auto">
+            <div className="sm:hidden w-10 h-1.5 bg-slate-300 rounded-full mx-auto" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-teal-50 border border-teal-200 text-[#0F766E] flex items-center justify-center shrink-0">
+                  <Activity className="w-5 h-5" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-base font-bold text-slate-900">
-                    ¿Eres tú en escritorio?
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-slate-900 truncate">
+                    Telemetría · {telModalPatient.bedCode}
                   </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">{activePopup.deviceInfo}</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    {activePopup.networkLabel} · Expira en {activePopup.remainingSec} s
-                  </p>
+                  <p className="text-xs text-slate-600 truncate">{telModalPatient.fullName}</p>
                 </div>
               </div>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={7}
-                placeholder="Código de 6 dígitos"
-                value={codeInputs[activePopup.challengeId] || ''}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                  setCodeInputs((prev) => ({ ...prev, [activePopup.challengeId]: digits }));
-                }}
-                className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-slate-50 font-mono text-lg font-bold tracking-[0.25em] text-center"
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  disabled={popBusy}
-                  onClick={() => handleDecision(activePopup.challengeId, 'approve')}
-                  className="min-h-[48px] rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Sí, soy yo</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={popBusy}
-                  onClick={() => handleDecision(activePopup.challengeId, 'deny')}
-                  className="min-h-[48px] rounded-xl bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 border border-red-200 text-sm font-bold flex items-center justify-center gap-2"
-                >
-                  <XCircle className="w-4 h-4" />
-                  <span>No fui yo</span>
-                </button>
-              </div>
-              {popFeedback && (
-                <div
-                  className={`rounded-xl px-3 py-2 text-xs font-semibold ${
-                    popFeedback.ok
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-red-50 text-red-800 border border-red-200'
-                  }`}
-                >
-                  {popFeedback.text}
-                </div>
-              )}
               <button
                 type="button"
-                onClick={() =>
-                  setDismissedPopupIds((prev) => ({ ...prev, [activePopup.challengeId]: true }))
-                }
-                className="min-h-[40px] w-full text-xs font-semibold text-slate-500 hover:text-slate-800"
+                onClick={closeTelemetryViewerModal}
+                className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100"
               >
-                Ocultar por ahora (seguir viendo en Accesos)
+                Cerrar
               </button>
             </div>
+
+            {telModalLoading ? (
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-6 text-center space-y-2">
+                <RefreshCw className="w-5 h-5 text-[#0D9488] animate-spin mx-auto" />
+                <p className="text-xs font-semibold text-slate-700">
+                  Consultando lectura en vivo del monitor...
+                </p>
+              </div>
+            ) : telModalData ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs px-1">
+                  <span
+                    className={`font-bold flex items-center gap-1.5 ${
+                      telModalData.signalActive ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        telModalData.signalActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                      }`}
+                    />
+                    {telModalData.signalActive ? 'Monitor en línea' : 'Sin señal activa reciente'}
+                  </span>
+                  {telModalData.lastTimestamp && (
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      {formatRelativeTime(telModalData.lastTimestamp)}
+                    </span>
+                  )}
+                </div>
+                {Object.keys(telModalData.params || {}).length > 0 ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {Object.entries(telModalData.params).map(([k, v]) => {
+                      const meta = telModalData.paramMeta?.[k];
+                      return (
+                        <div
+                          key={k}
+                          className="rounded-2xl bg-slate-900 text-white p-3 flex flex-col justify-between"
+                        >
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                            {meta?.label || k}
+                          </span>
+                          <div className="mt-1 flex items-baseline gap-1">
+                            <span className="text-xl font-mono font-extrabold tabular-nums">
+                              {String(v)}
+                            </span>
+                            {meta?.unit && (
+                              <span className="text-[10px] text-slate-300">{meta.unit}</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 text-xs text-amber-900">
+                    El monitor no reporta parámetros numéricos activos en este instante.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-950 leading-relaxed">
+                {telModalError || 'Telemetría en vivo no disponible en este momento.'}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => fetchLiveTelemetryForPatient(telModalPatient)}
+                className="min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2D52] text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${telModalLoading ? 'animate-spin' : ''}`} />
+                <span>Reintentar</span>
+              </button>
+              <a
+                href={buildFreshTelemetryUrl(
+                  telModalOpenUrl || telModalPatient.telemetryBedUrl || summary?.telemetryUrl || DEFAULT_TELEMETRY_VIEWER_URL,
+                  telModalPatient.bedCode
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(ev) => {
+                  const fresh = buildFreshTelemetryUrl(
+                    telModalPatient.telemetryBedUrl || summary?.telemetryUrl || DEFAULT_TELEMETRY_VIEWER_URL,
+                    telModalPatient.bedCode
+                  );
+                  ev.currentTarget.href = fresh;
+                  setTelModalOpenUrl(fresh);
+                }}
+                className="min-h-[44px] rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Abrir Visor Web</span>
+              </a>
+            </div>
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {/* Bottom Tab Bar (Mobile Only — 64px fixed) */}
       <nav

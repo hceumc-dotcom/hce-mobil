@@ -788,6 +788,20 @@
         googleContacts: [],
         draftPostgresConfig: null,
         pgBusy: false,
+        draftUtiRestConfig: null,
+        utiRestBusy: false,
+        utiRestTesting: false,
+        mindraySyncBusy: false,
+        mindrayResolving: false,
+        mindrayLastScan: null,
+        mindrayActiveConflicts: [],
+        mindrayAutoSyncFired: false,
+        editIpChecked: false,
+        editIpMatched: false,
+        editIpValue: '',
+        editIpReason: '',
+        draftEditAccessConfig: null,
+        editAccessBusy: false,
         normativaSearch: '',
         normativaCategory: 'all',
         normativaAllExpanded: true,
@@ -1044,6 +1058,39 @@
         return buildTelemetryViewerUrl({ mode: 'visor_por_cama', bed: codeStr });
       }
 
+      function buildFreshTelemetryUrl(rawUrl) {
+        var u = String(rawUrl || '').trim();
+        if (!u) return '';
+        var hashPart = '';
+        var hIdx = u.indexOf('#');
+        if (hIdx !== -1) {
+          hashPart = u.slice(hIdx);
+          u = u.slice(0, hIdx);
+        }
+        var qIdx = u.indexOf('?');
+        var base = qIdx !== -1 ? u.slice(0, qIdx) : u;
+        var pairs = [];
+        if (qIdx !== -1) {
+          var qs = u.slice(qIdx + 1).split('&');
+          for (var i = 0; i < qs.length; i++) {
+            var p = qs[i];
+            if (!p) continue;
+            var k = p.split('=')[0].toLowerCase();
+            if (k === '_t') continue;
+            pairs.push(p);
+          }
+        }
+        pairs.push('_t=' + String(new Date().getTime()));
+        return base + '?' + pairs.join('&') + hashPart;
+      }
+
+      function refreshTelemetryLinkHref(anchorEl, baseUrl) {
+        if (!anchorEl) return true;
+        var target = buildFreshTelemetryUrl(baseUrl || anchorEl.getAttribute('data-tel-base') || anchorEl.getAttribute('href') || '');
+        if (target) anchorEl.href = target;
+        return true;
+      }
+
       function applyBrandingTheme(brandingObj) {
         if (brandingObj) STATE.branding = brandingObj;
         var b = getActiveBranding();
@@ -1241,12 +1288,34 @@
         var birthDate = normalizeBirthDateYmdClient(p.birthDate);
         var calcBd = birthDate ? calcAgeFromBirthDateClient(birthDate, refIso) : null;
 
-        var rawAge = (p.age !== '' && p.age != null && !isNaN(Number(p.age))) ? Math.max(0, Math.floor(Number(p.age))) : 0;
-        var hasMonths = p.ageMonths !== '' && p.ageMonths != null && !isNaN(Number(p.ageMonths));
+        var hasAgeYears = p.age !== '' && p.age != null && String(p.age).trim() !== '' && !isNaN(Number(p.age));
+        var rawAge = hasAgeYears ? Math.max(0, Math.floor(Number(p.age))) : 0;
+        var hasMonths = p.ageMonths !== '' && p.ageMonths != null && String(p.ageMonths).trim() !== '' && !isNaN(Number(p.ageMonths));
         var rawAgeMonths = hasMonths ? Math.max(0, Math.min(11, Math.round(Number(p.ageMonths)))) : 0;
-        var hasDays = p.ageDays !== '' && p.ageDays != null && !isNaN(Number(p.ageDays));
+        var hasDays = p.ageDays !== '' && p.ageDays != null && String(p.ageDays).trim() !== '' && !isNaN(Number(p.ageDays));
         var rawAgeDaysInput = hasDays ? Math.max(0, Math.round(Number(p.ageDays))) : 0;
         var totalChronDays = 0;
+
+        if (!calcBd && !hasAgeYears && !hasMonths && !hasDays) {
+          return {
+            hasAge: false,
+            birthDate: '',
+            age: '',
+            ageMonths: '',
+            ageDays: '',
+            totalAgeDays: '',
+            isPreterm: '',
+            gestationalWeeks: '',
+            correctedAgeDays: '',
+            isPediatric: false,
+            autoAgeGroup: '',
+            isBoundaryAge: false,
+            boundaryReason: 'Sin edad registrada (clasificación etaria omitida).',
+            allowedManualGroups: [],
+            ageGroupManual: false,
+            ageGroup: ''
+          };
+        }
 
         if (calcBd) {
           rawAge = calcBd.years;
@@ -1332,6 +1401,7 @@
         var storedGw = isPediatric ? (rawGw !== '' ? Number(rawGw) : (isPreterm ? 34 : '')) : '';
 
         return {
+          hasAge: true,
           birthDate: birthDate,
           age: rawAge,
           ageMonths: storedMonths,
@@ -1352,6 +1422,7 @@
 
       function formatAgeSummaryClient(cls) {
         if (!cls) return '';
+        if (cls.hasAge === false || (cls.age === '' && !cls.birthDate)) return 'Edad no registrada';
         if (cls.isPediatric && cls.isPreterm && cls.gestationalWeeks !== '') {
           return 'Edad corregida: ' + cls.correctedAgeDays + ' días (' + cls.gestationalWeeks + ' sem EG)';
         }
@@ -1369,6 +1440,7 @@
           return classifyPatientAgeClient(fullPatientObj, getActiveAgeConfig()).ageGroup;
         }
         if (explicitGroup === 'Neonato' || explicitGroup === 'Pediátrico' || explicitGroup === 'Adulto') return explicitGroup;
+        if (ageVal === '' || ageVal == null || String(ageVal).trim() === '') return '';
         return classifyPatientAgeClient({ age: ageVal, ageGroup: explicitGroup }, getActiveAgeConfig()).ageGroup;
       }
 
@@ -1552,6 +1624,8 @@
           traceUI('09. Arranque completado OK (' + (sourceTag || 'rpc') + ')');
           startInactivityWatchdog();
           scheduleNextPoll();
+          checkClientWorkstationIpAccess();
+          setTimeout(function () { triggerAutoMindraySyncOnLoad(); }, 900);
           if (!STATE.slideInterval) {
             STATE.slideInterval = setInterval(rotateHeroSlide, 5000);
           }
@@ -2189,6 +2263,7 @@
           STATE.draftAreaBeds = null;
           STATE.draftAgeConfig = null;
           STATE.draftTelemetryConfig = null;
+          STATE.draftUtiRestConfig = null;
           STATE.draftPostgresConfig = null;
           STATE.draftNormativaConfig = null;
           STATE.draftCalendarRoles = null;
@@ -2344,6 +2419,23 @@
                 '<div><div class="kpi-lbl">Críticos</div><div class="kpi-val mono" style="color:#B91C1C;">' + crit + '</div></div>',
                 '<div><div class="kpi-lbl">Ventilación</div><div class="kpi-val mono" style="color:var(--teal);">' + vent + '</div></div>',
               '</div>',
+              (userCanAccess('ocupacion')
+                ? (function () {
+                    var canMod = canManagePatients();
+                    var noSigList = (STATE.mindrayLastScan && Array.isArray(STATE.mindrayLastScan.noSignalOccupied)) ? STATE.mindrayLastScan.noSignalOccupied : [];
+                    var btnBar = canMod
+                      ? '<button type="button" class="btn btn-teal" onclick="scanMindrayMonitorsAction()"' + (STATE.mindraySyncBusy ? ' disabled' : '') + '>' + (STATE.mindraySyncBusy ? 'Consultando monitores...' : 'Sincronizar Monitores (REST)') + '</button>' +
+                        (STATE.mindrayActiveConflicts && STATE.mindrayActiveConflicts.length
+                          ? '<button type="button" class="btn btn-danger" style="padding:7px 12px;font-size:12px;" onclick="openMindrayReconcileModal()">Revisar conflictos (' + STATE.mindrayActiveConflicts.length + ')</button>'
+                          : '')
+                      : '<span style="padding:4px 9px;border-radius:6px;font-size:11px;font-weight:700;background:#FEF3C7;color:#92400E;border:1px solid #FCD34D;">Solo lectura</span>' +
+                        '<span style="font-size:11px;color:#92400E;">' + esc(getPatientManageReadOnlyReason()) + '</span>';
+                    var scanInfo = STATE.mindrayLastScan
+                      ? '<span style="font-size:11px;color:var(--muted);">Último escaneo: <strong>' + esc(STATE.mindrayLastScan.onlineCount || 0) + '</strong> con señal · <strong>' + esc((STATE.mindrayLastScan.autoAdmitted || []).length) + '</strong> ingresados auto · <strong>' + esc((STATE.mindrayActiveConflicts || []).length) + '</strong> pendientes' + (noSigList.length ? (' · <strong>' + esc(noSigList.length) + '</strong> sin señal temporal (mantenidos)') : '') + '</span>'
+                      : '';
+                    return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">' + btnBar + scanInfo + '</div>';
+                  })()
+                : ''),
             '</div>',
             '<div class="hero-right">',
               slidesHtml,
@@ -2369,20 +2461,36 @@
           var encPat = encodeURIComponent(String(bed.patientId || ''));
           var encPatName = encodeURIComponent(String(bed.patientName || ''));
           var actionBtns = '';
+          var canModBed = canManagePatients();
+          var noSigEntry = null;
+          if (isOcc && STATE.mindrayLastScan && Array.isArray(STATE.mindrayLastScan.noSignalOccupied)) {
+            for (var nsi = 0; nsi < STATE.mindrayLastScan.noSignalOccupied.length; nsi++) {
+              if (String(STATE.mindrayLastScan.noSignalOccupied[nsi].bedCode) === String(bed.code)) {
+                noSigEntry = STATE.mindrayLastScan.noSignalOccupied[nsi];
+                break;
+              }
+            }
+          }
           if (isOcc) {
             var telHref = buildTelemetryBedUrl(bed.code || bed.bedNumber);
             actionBtns =
               (userCanAccess('clinico') && telHref
-                ? '<a class="btn btn-primary" style="flex:1;justify-content:center;" href="' + esc(telHref) + '" target="_blank" rel="noopener noreferrer">Telemetría</a>' +
+                ? '<a class="btn btn-primary" style="flex:1;justify-content:center;" href="' + esc(telHref) + '" data-tel-base="' + esc(telHref) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Telemetría</a>' +
                   '<button type="button" class="btn btn-light" onclick="openPatientClinical(decodeURIComponent(&#39;' + encPat + '&#39;))">Historia</button>'
                 : (userCanAccess('clinico')
                     ? '<button type="button" class="btn btn-light" onclick="openPatientClinical(decodeURIComponent(&#39;' + encPat + '&#39;))">Historia</button>'
                     : '')) +
-              '<button type="button" class="btn btn-light" onclick="openDischargeModal(decodeURIComponent(&#39;' + encBed + '&#39;),decodeURIComponent(&#39;' + encPat + '&#39;),decodeURIComponent(&#39;' + encPatName + '&#39;))">Egreso</button>';
+              (canModBed
+                ? '<button type="button" class="btn btn-light" onclick="openDischargeModal(decodeURIComponent(&#39;' + encBed + '&#39;),decodeURIComponent(&#39;' + encPat + '&#39;),decodeURIComponent(&#39;' + encPatName + '&#39;))">Egreso</button>'
+                : '');
           } else if (isClean) {
-            actionBtns = '<button type="button" class="btn btn-teal" style="width:100%;justify-content:center;" onclick="readyBed(decodeURIComponent(&#39;' + encBed + '&#39;))">Habilitar Disponible</button>';
+            actionBtns = canModBed
+              ? '<button type="button" class="btn btn-teal" style="width:100%;justify-content:center;" onclick="readyBed(decodeURIComponent(&#39;' + encBed + '&#39;))">Habilitar Disponible</button>'
+              : '<span style="font-size:11px;color:var(--muted);">En desinfección (solo administradores y guardia de hoy)</span>';
           } else {
-            actionBtns = '<button type="button" class="btn btn-light" style="width:100%;justify-content:center;" onclick="openAdmitModal(decodeURIComponent(&#39;' + encBed + '&#39;))">Registrar Ingreso</button>';
+            actionBtns = canModBed
+              ? '<button type="button" class="btn btn-light" style="width:100%;justify-content:center;" onclick="openAdmitModal(decodeURIComponent(&#39;' + encBed + '&#39;))">Registrar Ingreso</button>'
+              : '<span style="font-size:11px;color:var(--muted);">Disponible (solo administradores y guardia de hoy)</span>';
           }
           parts.push(
             '<div class="card" style="margin:0;display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
@@ -2393,7 +2501,17 @@
                 '</div>' +
                 '<h3 style="font-size:15px;margin-bottom:4px;">' + esc(isOcc ? bed.patientName : (isClean ? 'En Desinfección Terminal' : 'Cubículo Disponible')) + '</h3>' +
                 (isOcc
-                  ? '<div style="font-size:11px;color:var(--teal);font-weight:700;margin-bottom:6px;">' + esc(ageGroup) + (histNum ? ' · Hist. ' + esc(histNum) : '') + '</div>' +
+                  ? '<div style="font-size:11px;color:var(--teal);font-weight:700;margin-bottom:4px;">' + (ageGroup ? esc(ageGroup) : '') + (histNum ? ((ageGroup ? ' · ' : '') + 'Hist. ' + esc(histNum)) : '') + '</div>' +
+                    (noSigEntry
+                      ? '<div style="font-size:10.5px;font-weight:600;color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;padding:3px 7px;margin-bottom:6px;">Monitor sin señal temporal · Se mantiene ingresado (posible baño, quirófano, procedimiento o deambulación).</div>'
+                      : '') +
+                    ((pat && (pat.weightKg || pat.heightCm || pat.broselowZone))
+                      ? '<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:6px;font-size:11px;">' +
+                          (pat.weightKg ? '<span style="background:#F1F5F9;border:1px solid #E2E8F0;border-radius:5px;padding:1px 6px;">' + esc(pat.weightKg) + ' kg</span>' : '') +
+                          (pat.heightCm ? '<span style="background:#F1F5F9;border:1px solid #E2E8F0;border-radius:5px;padding:1px 6px;">' + esc(pat.heightCm) + ' cm</span>' : '') +
+                          (pat.broselowZone ? broselowBadgeHtml(pat.broselowZone) : '') +
+                        '</div>'
+                      : '') +
                     '<div style="font-size:12px;color:var(--muted);">Tratante(s): ' + esc(bed.attendingDoctor || 'Por asignar') + '</div>' +
                     '<div style="font-size:12px;color:var(--muted);">Enfermería: ' + esc(bed.assignedNurse) + '</div>'
                   : '<div style="font-size:12px;color:var(--muted);">Cubículo listo o en preparación para ingreso.</div>') +
@@ -2408,6 +2526,405 @@
         parts.push(renderOccupancySketchHtml(snap, patById, view));
         view.innerHTML = parts.join('');
         fitOccupancySketchScale();
+      }
+
+      function broselowBadgeHtml(zoneLabel) {
+        var z = String(zoneLabel || '').trim();
+        if (!z) return '';
+        var low = z.toLowerCase();
+        var bg = '#E2E8F0'; var fg = '#0F172A'; var bd = '#CBD5E1';
+        if (low.indexOf('gris') === 0 || low.indexOf('gray') === 0) { bg = '#6B7280'; fg = '#FFFFFF'; bd = '#4B5563'; }
+        else if (low.indexOf('rosa') === 0 || low.indexOf('pink') === 0) { bg = '#F472B6'; fg = '#FFFFFF'; bd = '#EC4899'; }
+        else if (low.indexOf('rojo') === 0 || low.indexOf('red') === 0) { bg = '#DC2626'; fg = '#FFFFFF'; bd = '#B91C1C'; }
+        else if (low.indexOf('morado') === 0 || low.indexOf('purple') === 0) { bg = '#7C3AED'; fg = '#FFFFFF'; bd = '#6D28D9'; }
+        else if (low.indexOf('amarillo') === 0 || low.indexOf('yellow') === 0) { bg = '#FACC15'; fg = '#1E293B'; bd = '#EAB308'; }
+        else if (low.indexOf('blanco') === 0 || low.indexOf('white') === 0) { bg = '#FFFFFF'; fg = '#0F172A'; bd = '#94A3B8'; }
+        else if (low.indexOf('azul') === 0 || low.indexOf('blue') === 0) { bg = '#2563EB'; fg = '#FFFFFF'; bd = '#1D4ED8'; }
+        else if (low.indexOf('naranja') === 0 || low.indexOf('orange') === 0) { bg = '#F97316'; fg = '#FFFFFF'; bd = '#EA580C'; }
+        else if (low.indexOf('verde') === 0 || low.indexOf('green') === 0) { bg = '#16A34A'; fg = '#FFFFFF'; bd = '#15803D'; }
+        return '<span style="display:inline-flex;align-items:center;padding:1px 7px;border-radius:5px;font-size:10px;font-weight:800;background:' + bg + ';color:' + fg + ';border:1px solid ' + bd + ';">Broselow: ' + esc(z) + '</span>';
+      }
+
+      function canModifyRecords() {
+        var ea = STATE.snapshot && STATE.snapshot.editAccess;
+        if (!ea || !ea.restricted) return true;
+        if (ea.canModifyServer) return true;
+        if (ea.enforcementMode !== 'strict_duty_or_admin' && STATE.editIpMatched === true) return true;
+        return false;
+      }
+
+      function getEditAccessReadOnlyReason() {
+        var ea = STATE.snapshot && STATE.snapshot.editAccess;
+        if (STATE.editIpReason) return STATE.editIpReason;
+        if (ea && ea.reason) return ea.reason;
+        return 'Modo solo lectura: solo personal fijo de guardia hoy, administradores o equipos autorizados por IP pueden modificar.';
+      }
+
+      function canManagePatients() {
+        var snap = STATE.snapshot;
+        if (!snap) return false;
+        if (snap.canManagePatients === true) return true;
+        if (snap.canManagePatients === false) return false;
+        var ea = snap.editAccess;
+        if (ea && (ea.isAdmin === true || ea.isOnDutyToday === true)) return true;
+        var cu = snap.currentUser;
+        if (cu && (cu.isBootstrapAdmin === true || String(cu.role || '').toLowerCase() === 'admin')) return true;
+        if (snap.isOnDutyToday === true) return true;
+        return false;
+      }
+
+      function getPatientManageReadOnlyReason() {
+        return 'Solo administradores y personal de guardia hoy pueden registrar ingresos, egresos o eliminar pacientes.';
+      }
+
+      function checkClientWorkstationIpAccess() {
+        var ea = STATE.snapshot && STATE.snapshot.editAccess;
+        if (!ea || !ea.restricted || ea.canModifyServer || !ea.needsIpCheck || STATE.editIpChecked) return;
+        STATE.editIpChecked = true;
+        var applyIpCheck = function (ipStr) {
+          if (!ipStr || typeof google === 'undefined' || !google.script || !google.script.run) return;
+          google.script.run
+            .withSuccessHandler(function (res) {
+              if (res && res.allowed) {
+                STATE.editIpMatched = Boolean(res.ipMatched || res.allowed);
+                STATE.editIpValue = ipStr;
+                STATE.editIpReason = '';
+              } else {
+                STATE.editIpMatched = false;
+                STATE.editIpReason = (res && res.reason) ? res.reason : '';
+              }
+              renderSection();
+            })
+            .checkEditAccessFromIp(ipStr);
+        };
+        try {
+          if (typeof fetch !== 'function') return;
+          // Primero intentar nuestro backend proxy (IP real de conexión si se abre vía Node); fallback a servicio público JSON
+          var done = false;
+          var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 2500) : null;
+          fetch('/api/edit-access/my-ip', ctrl ? { signal: ctrl.signal } : {})
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (j) {
+              if (timer) clearTimeout(timer);
+              if (j && j.ip && !j.isLoopback) {
+                done = true;
+                applyIpCheck(String(j.ip));
+              }
+            })
+            .catch(function () { if (timer) clearTimeout(timer); })
+            .then(function () {
+              if (done) return;
+              fetch('https://api.ipify.org?format=json')
+                .then(function (r2) { return r2.ok ? r2.json() : null; })
+                .then(function (j2) {
+                  if (j2 && j2.ip) applyIpCheck(String(j2.ip));
+                })
+                .catch(function () {});
+            });
+        } catch (e) {}
+      }
+
+      function triggerAutoMindraySyncOnLoad() {
+        if (STATE.mindrayAutoSyncFired || STATE.mindraySyncBusy) return;
+        if (!userCanAccess('ocupacion')) return;
+        STATE.mindrayAutoSyncFired = true;
+        if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (!res || res.skippedUnconfigured || res.skippedCooldown) return;
+            if (res.snapshot) STATE.snapshot = res.snapshot;
+            STATE.mindrayLastScan = res;
+            STATE.mindrayActiveConflicts = Array.isArray(res.conflicts) ? res.conflicts.slice() : [];
+            updateHud();
+            if (STATE.section === 'ocupacion') renderSection();
+            var admN = (res.autoAdmitted || []).length;
+            var cfN = STATE.mindrayActiveConflicts.length;
+            if (admN > 0 || cfN > 0) {
+              toast('Auto-sincronización Mindray: ' + (res.onlineCount || 0) + ' con señal · ' + admN + ' ingreso(s) auto · ' + cfN + ' conflicto(s) pendiente(s).');
+            }
+          })
+          .withFailureHandler(function () {})
+          .scanMindrayMonitorsAndReconcile({ autoApplyAvailable: true, isAutoOnLoad: true });
+      }
+
+      function scanMindrayMonitorsAction() {
+        if (!canManagePatients()) {
+          toast(getPatientManageReadOnlyReason());
+          return;
+        }
+        STATE.mindraySyncBusy = true;
+        renderSection();
+        google.script.run
+          .withSuccessHandler(function (res) {
+            STATE.mindraySyncBusy = false;
+            if (res && res.snapshot) STATE.snapshot = res.snapshot;
+            STATE.mindrayLastScan = res || null;
+            STATE.mindrayActiveConflicts = (res && Array.isArray(res.conflicts)) ? res.conflicts.slice() : [];
+            updateHud();
+            renderSection();
+            var admCount = (res && res.autoAdmitted) ? res.autoAdmitted.length : 0;
+            var updCount = (res && res.autoUpdated) ? res.autoUpdated.length : 0;
+            var cfCount = STATE.mindrayActiveConflicts.length;
+            var nsCount = (res && res.noSignalOccupied) ? res.noSignalOccupied.length : 0;
+            toast('Escaneo REST: ' + ((res && res.onlineCount) || 0) + ' con señal · ' + admCount + ' ingreso(s) auto · ' + updCount + ' actualizado(s) · ' + cfCount + ' por decidir' + (nsCount ? (' · ' + nsCount + ' sin señal mantenidos') : '') + '.');
+            if (cfCount > 0 || admCount > 0 || nsCount > 0 || (res && res.unmapped && res.unmapped.length)) {
+              openMindrayReconcileModal();
+            }
+          })
+          .withFailureHandler(function (err) {
+            STATE.mindraySyncBusy = false;
+            toast('No se pudo consultar el REST Mindray: ' + (err && err.message ? err.message : err));
+            renderSection();
+          })
+          .scanMindrayMonitorsAndReconcile({ autoApplyAvailable: true });
+      }
+
+      function buildMindrayReconcileModalHtml() {
+        var scan = STATE.mindrayLastScan || {};
+        var autoAdm = scan.autoAdmitted || [];
+        var autoUpd = scan.autoUpdated || [];
+        var conflicts = STATE.mindrayActiveConflicts || [];
+        var unmapped = scan.unmapped || [];
+        var allBeds = (STATE.snapshot && STATE.snapshot.beds) || [];
+
+        var html = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap;">' +
+          '<h3 style="color:var(--navy);margin:0;">Conciliación de Monitores Mindray en Línea</h3>' +
+          '<span class="mono" style="font-size:11px;color:var(--muted);">' + esc(scan.onlineCount || 0) + ' en línea · ' + (scan.cached ? 'caché' : 'en vivo') + '</span>' +
+        '</div>';
+
+        if (autoAdm.length || autoUpd.length) {
+          html += '<div style="padding:9px 11px;border-radius:8px;background:#ECFDF5;border:1px solid #A7F3D0;font-size:12px;margin-bottom:10px;color:#065F46;">';
+          if (autoAdm.length) {
+            html += '<div><strong>Ingresos automáticos realizados (' + autoAdm.length + '):</strong> ' + autoAdm.map(function (a) {
+              return esc(a.bedCode) + ' · ' + esc(a.patientName) + (a.broselowZone ? (' (Broselow ' + esc(a.broselowZone) + ')') : '');
+            }).join(', ') + '</div>';
+          }
+          if (autoUpd.length) {
+            html += '<div style="margin-top:3px;"><strong>Datos biométricos completados (' + autoUpd.length + '):</strong> ' + autoUpd.map(function (u) {
+              return esc(u.bedCode) + ' · ' + esc(u.patientName);
+            }).join(', ') + '</div>';
+          }
+          html += '</div>';
+        }
+
+        var noSigOcc = Array.isArray(scan.noSignalOccupied) ? scan.noSignalOccupied : [];
+        if (noSigOcc.length) {
+          html += '<div style="padding:9px 11px;border-radius:8px;background:#FFFBEB;border:1px solid #FDE68A;font-size:12px;margin-bottom:10px;color:#92400E;">' +
+            '<strong>Pacientes mantenidos sin señal temporal de monitor (' + noSigOcc.length + '):</strong> ' +
+            noSigOcc.map(function (ns) { return esc(ns.bedCode) + ' · ' + esc(ns.patientName); }).join(', ') +
+            '<div style="font-size:11px;margin-top:3px;">No se egresan automáticamente: la señal puede estar en pausa por baño, quirófano, procedimiento externo o deambulación.</div>' +
+          '</div>';
+        }
+
+        if (!conflicts.length) {
+          html += '<div style="padding:14px;border-radius:8px;background:#F8FAFC;border:1px solid var(--border);font-size:13px;color:var(--navy);margin-bottom:10px;">Todas las camas en línea quedaron conciliadas correctamente.</div>';
+        } else {
+          for (var i = 0; i < conflicts.length; i++) {
+            var c = conflicts[i];
+            var mp = c.monitorPatient || {};
+            var cp = c.currentPatient || null;
+            var title = 'Cama ' + c.targetBedCode;
+            var badge = 'Revisión';
+            var borderCol = '#F59E0B';
+            var explain = '';
+            if (c.kind === 'BED_CLEANING_CONFLICT') {
+              badge = 'En desinfección';
+              borderCol = '#D97706';
+              explain = 'La cama aparece en desinfección terminal, pero su monitor está enviando datos. ¿Se puede ocupar porque no se había puesto disponible por error?';
+            } else if (c.kind === 'BED_OCCUPIED_NO_RECORD') {
+              badge = 'Ocupada sin paciente';
+              borderCol = '#D97706';
+              explain = 'La cama figura ocupada sin registro activo asociado. ¿Deseas ingresar al paciente detectado por el monitor?';
+            } else if (c.kind === 'BED_TRANSFER_CONFLICT') {
+              badge = 'Posible cambio de cama';
+              borderCol = '#0284C7';
+              explain = 'El paciente detectado ya figura activo en ' + c.fromBedCode + '. ¿Hubo un cambio de cama hacia ' + c.targetBedCode + '?';
+            } else if (c.kind === 'PATIENT_EDIT_DISPARITY') {
+              badge = 'Disparidad de datos';
+              borderCol = '#0284C7';
+              explain = 'Coincide el paciente de la cama, pero existen diferencias entre el sistema y el monitor. ¿Es una edición de datos o un paciente distinto sin egreso notificado?';
+            } else {
+              badge = 'Paciente diferente';
+              borderCol = '#DC2626';
+              explain = 'El monitor reporta un paciente distinto al registrado en ' + c.targetBedCode + '. Confirma si hubo cambio de cama, egreso no notificado o si la cama quedó ocupada por error.';
+            }
+
+            var monMeta = [
+              mp.fullName ? ('<strong>' + esc(mp.fullName) + '</strong>') : '<em>Sin nombre</em>',
+              mp.documentId ? ('ID: <span class="mono">' + esc(mp.documentId) + '</span>') : '',
+              mp.hasAge ? ('Edad: ' + esc(mp.age) + ' a' + (mp.ageMonths ? (' ' + esc(mp.ageMonths) + ' m') : '')) : '',
+              mp.sex ? ('Género: ' + esc(mp.sex)) : '',
+              mp.weightKg !== '' && mp.weightKg != null ? ('Peso: ' + esc(mp.weightKg) + ' kg') : '',
+              mp.heightCm !== '' && mp.heightCm != null ? ('Talla: ' + esc(mp.heightCm) + ' cm') : ''
+            ].filter(Boolean).join(' · ');
+
+            var vitalsStr = '';
+            if (mp.vitalsSummary) {
+              var vs = [];
+              if (mp.vitalsSummary.HR != null) vs.push('FC ' + mp.vitalsSummary.HR);
+              if (mp.vitalsSummary.SPO2 != null) vs.push('SpO2 ' + mp.vitalsSummary.SPO2 + '%');
+              if (mp.vitalsSummary.RR != null) vs.push('FR ' + mp.vitalsSummary.RR);
+              if (mp.vitalsSummary.TEMP != null) vs.push('T° ' + mp.vitalsSummary.TEMP);
+              if (vs.length) vitalsStr = '<div style="font-size:11px;color:#0F766E;font-weight:700;margin-top:3px;">Monitor en vivo: ' + esc(vs.join(' · ')) + '</div>';
+            }
+
+            var diffHtml = '';
+            if (c.diffs && c.diffs.length) {
+              diffHtml = '<div style="margin-top:7px;padding:6px 8px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:6px;font-size:11px;">' +
+                '<strong>Disparidades detectadas:</strong> ' + c.diffs.map(function (d) {
+                  return esc(d.field) + ': <span style="color:#64748B;">' + esc(d.systemValue) + '</span> → <strong style="color:#B45309;">' + esc(d.monitorValue) + '</strong>';
+                }).join(' · ') +
+              '</div>';
+            }
+
+            var sysBlock = '';
+            if (cp) {
+              sysBlock = '<div style="padding:7px 9px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;">' +
+                '<div style="font-size:10px;font-weight:800;color:#64748B;text-transform:uppercase;margin-bottom:2px;">Sistema HCE (' + esc(cp.bedId) + ')</div>' +
+                '<div style="font-size:11.5px;"><strong>' + esc(cp.fullName) + '</strong>' +
+                  (cp.documentId ? (' · ID: <span class="mono">' + esc(cp.documentId) + '</span>') : '') +
+                  (cp.age !== '' && cp.age != null ? (' · ' + esc(cp.age) + ' a') : '') +
+                  (cp.sex ? (' · ' + esc(cp.sex)) : '') +
+                  (cp.weightKg ? (' · ' + esc(cp.weightKg) + ' kg') : '') +
+                  (cp.heightCm ? (' · ' + esc(cp.heightCm) + ' cm') : '') +
+                '</div>' +
+                (cp.broselowZone ? ('<div style="margin-top:4px;">' + broselowBadgeHtml(cp.broselowZone) + '</div>') : '') +
+              '</div>';
+            }
+
+            var originOpts = '<option value="">Seleccionar cama origen...</option>';
+            for (var bIdx = 0; bIdx < allBeds.length; bIdx++) {
+              var bb = allBeds[bIdx];
+              if (bb.status === 'occupied' && bb.code !== c.targetBedCode) {
+                var sel = (c.fromBedCode && bb.code === c.fromBedCode) ? ' selected' : '';
+                originOpts += '<option value="' + esc(bb.code) + '"' + sel + '>' + esc(bb.code) + ' · ' + esc(bb.patientName || 'Ocupada') + '</option>';
+              }
+            }
+
+            var btnsHtml = '';
+            if (c.kind === 'BED_CLEANING_CONFLICT' || c.kind === 'BED_OCCUPIED_NO_RECORD' || c.kind === 'READY_TO_ADMIT') {
+              btnsHtml =
+                '<button type="button" class="btn btn-teal" onclick="resolveMindrayConflictAction(' + i + ',&#39;admit_override&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Autorizar e ingresar en ' + esc(c.targetBedCode) + '</button>' +
+                (c.fromBedCode ? '<button type="button" class="btn btn-primary" onclick="resolveMindrayConflictAction(' + i + ',&#39;transfer_bed&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Mover desde ' + esc(c.fromBedCode) + '</button>' : '') +
+                '<button type="button" class="btn btn-light" onclick="skipMindrayConflictAction(' + i + ')">Omitir</button>';
+            } else if (c.kind === 'BED_TRANSFER_CONFLICT') {
+              btnsHtml =
+                '<select id="mr-prev-st-' + i + '" style="width:auto;padding:5px 8px;font-size:11px;">' +
+                  '<option value="cleaning">Dejar ' + esc(c.fromBedCode) + ' en desinfección</option>' +
+                  '<option value="available">Dejar ' + esc(c.fromBedCode) + ' disponible</option>' +
+                '</select>' +
+                '<button type="button" class="btn btn-primary" onclick="resolveMindrayConflictAction(' + i + ',&#39;transfer_bed&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Confirmar cambio de cama</button>' +
+                '<button type="button" class="btn btn-teal" onclick="resolveMindrayConflictAction(' + i + ',&#39;admit_override&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Nuevo ingreso</button>' +
+                '<button type="button" class="btn btn-light" onclick="skipMindrayConflictAction(' + i + ')">Omitir</button>';
+            } else if (c.kind === 'PATIENT_EDIT_DISPARITY') {
+              btnsHtml =
+                '<button type="button" class="btn btn-primary" onclick="resolveMindrayConflictAction(' + i + ',&#39;update_patient&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Es edición: actualizar datos</button>' +
+                '<button type="button" class="btn btn-danger" onclick="resolveMindrayConflictAction(' + i + ',&#39;discharge_and_admit&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Es otro paciente: egresar e ingresar</button>' +
+                '<button type="button" class="btn btn-light" onclick="skipMindrayConflictAction(' + i + ')">Omitir</button>';
+            } else {
+              btnsHtml =
+                '<select id="mr-dest-' + i + '" style="width:auto;padding:5px 8px;font-size:11px;">' +
+                  '<option value="Egreso no notificado">Egreso no notificado</option>' +
+                  '<option value="Hospitalización">Hospitalización</option>' +
+                  '<option value="Hogar">Hogar</option>' +
+                  '<option value="Otra Institución">Otra Institución</option>' +
+                '</select>' +
+                '<button type="button" class="btn btn-danger" onclick="resolveMindrayConflictAction(' + i + ',&#39;discharge_and_admit&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Egresar anterior e ingresar nuevo</button>' +
+                '<select id="mr-from-' + i + '" style="width:auto;padding:5px 8px;font-size:11px;">' + originOpts + '</select>' +
+                '<button type="button" class="btn btn-primary" onclick="resolveMindrayConflictAction(' + i + ',&#39;transfer_bed&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Cambio de cama</button>' +
+                '<button type="button" class="btn btn-light" onclick="resolveMindrayConflictAction(' + i + ',&#39;update_patient&#39;)"' + (STATE.mindrayResolving ? ' disabled' : '') + '>Actualizar actual</button>' +
+                '<button type="button" class="btn btn-light" onclick="skipMindrayConflictAction(' + i + ')">Omitir</button>';
+            }
+
+            html += '<div style="border:1px solid #CBD5E1;border-left:4px solid ' + borderCol + ';border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#FFFFFF;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">' +
+                '<strong style="color:var(--navy);font-size:13px;">' + esc(title) + '</strong>' +
+                '<span style="font-size:10px;font-weight:800;text-transform:uppercase;padding:2px 7px;border-radius:4px;background:#F1F5F9;color:' + borderCol + ';border:1px solid #E2E8F0;">' + esc(badge) + '</span>' +
+              '</div>' +
+              '<p style="font-size:11.5px;color:var(--muted);margin-bottom:8px;line-height:1.45;">' + esc(explain) + '</p>' +
+              '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">' +
+                sysBlock +
+                '<div style="padding:7px 9px;background:#F0FDFA;border:1px solid #99F6E4;border-radius:6px;">' +
+                  '<div style="font-size:10px;font-weight:800;color:#0F766E;text-transform:uppercase;margin-bottom:2px;">Monitor Mindray (' + esc(mp.monitorBedRaw || c.targetBedCode) + ')</div>' +
+                  '<div style="font-size:11.5px;">' + monMeta + '</div>' +
+                  (mp.broselowZone ? ('<div style="margin-top:4px;">' + broselowBadgeHtml(mp.broselowZone) + '</div>') : '') +
+                  vitalsStr +
+                '</div>' +
+              '</div>' +
+              diffHtml +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:9px;">' + btnsHtml + '</div>' +
+            '</div>';
+          }
+        }
+
+        if (unmapped.length) {
+          html += '<div style="padding:8px 10px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:11px;color:var(--muted);margin-bottom:10px;">' +
+            '<strong>Camas del monitor sin equivalencia local:</strong> ' + unmapped.map(function (u) {
+              return esc((u.monitorPatient && u.monitorPatient.monitorBedRaw) || '?');
+            }).join(', ') +
+          '</div>';
+        }
+
+        html += '<div style="display:flex;justify-content:flex-end;gap:8px;">' +
+          '<button type="button" class="btn btn-light" onclick="closeModal()">Cerrar</button>' +
+        '</div>';
+        return html;
+      }
+
+      function openMindrayReconcileModal() {
+        openModal(buildMindrayReconcileModalHtml(), true);
+      }
+
+      function skipMindrayConflictAction(idx) {
+        if (!Array.isArray(STATE.mindrayActiveConflicts)) return;
+        STATE.mindrayActiveConflicts.splice(idx, 1);
+        renderSection();
+        openMindrayReconcileModal();
+      }
+
+      function resolveMindrayConflictAction(idx, action) {
+        if (!canManagePatients()) {
+          toast(getPatientManageReadOnlyReason());
+          return;
+        }
+        var c = (STATE.mindrayActiveConflicts || [])[idx];
+        if (!c) return;
+        var fromSel = document.getElementById('mr-from-' + idx);
+        var fromBed = (fromSel && fromSel.value) ? fromSel.value : (c.fromBedCode || '');
+        if (action === 'transfer_bed' && !fromBed) {
+          toast('Selecciona la cama de origen para realizar el cambio de cama.');
+          return;
+        }
+        var destSel = document.getElementById('mr-dest-' + idx);
+        var prevStSel = document.getElementById('mr-prev-st-' + idx);
+        var payload = {
+          action: action,
+          targetBedCode: c.targetBedCode,
+          monitorPatient: c.monitorPatient,
+          currentPatientId: c.currentPatient ? c.currentPatient.id : '',
+          fromBedCode: fromBed,
+          dischargeDestination: destSel ? destSel.value : 'Egreso no notificado',
+          previousBedStatus: prevStSel ? prevStSel.value : 'cleaning'
+        };
+        STATE.mindrayResolving = true;
+        openMindrayReconcileModal();
+        google.script.run
+          .withSuccessHandler(function (res) {
+            STATE.mindrayResolving = false;
+            if (res && res.snapshot) STATE.snapshot = res.snapshot;
+            STATE.mindrayActiveConflicts.splice(idx, 1);
+            updateHud();
+            renderSection();
+            toast((res && res.message) ? res.message : 'Cama actualizada correctamente.');
+            openMindrayReconcileModal();
+          })
+          .withFailureHandler(function (err) {
+            STATE.mindrayResolving = false;
+            toast('Error al aplicar decisión: ' + (err && err.message ? err.message : err));
+            openMindrayReconcileModal();
+          })
+          .resolveMindrayAdmissionDecision(payload);
       }
 
       function matchSketchBed(it, beds) {
@@ -2549,10 +3066,14 @@
 
         var activeTelCfg = getActiveTelemetryConfig();
         var occTelLinksHtml = (userCanAccess('clinico') && activeTelCfg.telemetryUrl)
-          ? ('<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
-              '<a class="btn btn-light" style="padding:5px 10px;font-size:11px;" href="' + esc(buildTelemetryViewerUrl({ mode: 'central' })) + '" target="_blank" rel="noopener noreferrer">Central de Telemetría</a>' +
-              '<a class="btn btn-teal" style="padding:5px 10px;font-size:11px;" href="' + esc(buildTelemetryViewerUrl({ mode: 'visor', rot: activeTelCfg.defaultRotSec })) + '" target="_blank" rel="noopener noreferrer">Modo Visor TV</a>' +
-            '</div>')
+          ? (function () {
+              var cUrl = buildTelemetryViewerUrl({ mode: 'central' });
+              var vUrl = buildTelemetryViewerUrl({ mode: 'visor', rot: activeTelCfg.defaultRotSec });
+              return '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+                '<a class="btn btn-light" style="padding:5px 10px;font-size:11px;" href="' + esc(cUrl) + '" data-tel-base="' + esc(cUrl) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Central de Telemetría</a>' +
+                '<a class="btn btn-teal" style="padding:5px 10px;font-size:11px;" href="' + esc(vUrl) + '" data-tel-base="' + esc(vUrl) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Modo Visor TV</a>' +
+              '</div>';
+            })()
           : '';
 
         return (
@@ -2716,7 +3237,9 @@
       }
 
       function classifyPatientAgeBand(p) {
-        if (isPatientPediatricStats(p)) return classifyPediatricBand(p);
+        var g = inferPatientAgeGroup_(p.age, p.ageGroup, p);
+        if (!g) return 'Sin edad registrada';
+        if (g === 'Neonato' || g === 'Pediátrico') return classifyPediatricBand(p);
         return classifyAdultBand(p);
       }
 
@@ -2879,8 +3402,9 @@
         var activeCount = 0;
 
         filtered.forEach(function (p) {
-          var isPed = isPatientPediatricStats(p);
-          if (isPed) pedCount++; else adultCount++;
+          var ageGrpStats = inferPatientAgeGroup_(p.age, p.ageGroup, p);
+          if (ageGrpStats === 'Neonato' || ageGrpStats === 'Pediátrico') pedCount++;
+          else if (ageGrpStats === 'Adulto') adultCount++;
           if (p.status === 'active') activeCount++;
 
           var sexKey = String(p.sex || 'No reg.').toUpperCase() === 'F' ? 'Femenino' : (String(p.sex || '').toUpperCase() === 'M' ? 'Masculino' : 'No especificado');
@@ -3820,12 +4344,12 @@
               '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #F1F5F9;">' +
                 '<div>' +
                   '<div style="font-size:12px;color:var(--teal);font-weight:700;">' +
-                    '<span class="mono">' + esc(p.bedId) + '</span> · Hist. <span class="mono">' + esc(histNum) + '</span> · ' + esc(ageGroup) +
+                    '<span class="mono">' + esc(p.bedId) + '</span> · Hist. <span class="mono">' + esc(histNum) + '</span>' + (ageGroup ? (' · ' + esc(ageGroup)) : '') +
                   '</div>' +
                   '<div style="font-size:15px;font-weight:700;color:var(--navy);">' + esc(p.fullName) + '</div>' +
                 '</div>' +
                 '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-                  (canDir ? '<button type="button" class="btn btn-light" style="padding:5px 10px;font-size:11px;" onclick="openDirectoryForPerson(&#39;&#39;, decodeURIComponent(&#39;' + encAge + '&#39;))">Filtrar Directorio (' + esc(ageGroup) + ')</button>' : '') +
+                  ((canDir && ageGroup) ? '<button type="button" class="btn btn-light" style="padding:5px 10px;font-size:11px;" onclick="openDirectoryForPerson(&#39;&#39;, decodeURIComponent(&#39;' + encAge + '&#39;))">Filtrar Directorio (' + esc(ageGroup) + ')</button>' : '') +
                   (canClin ? '<button type="button" class="btn btn-primary" style="padding:5px 10px;font-size:11px;" onclick="openPatientClinical(decodeURIComponent(&#39;' + encPatId + '&#39;))">Asignar en Acceso Clínico</button>' : '') +
                 '</div>' +
               '</div>' +
@@ -4648,12 +5172,18 @@
           corrEl.textContent = formatAgeSummaryClient(cls);
         }
         if (grpEl) {
-          var optsList = cls.isBoundaryAge ? cls.allowedManualGroups : [cls.autoAgeGroup];
-          grpEl.innerHTML = optsList.map(function (g) {
-            return '<option value="' + esc(g) + '"' + (cls.ageGroup === g ? ' selected' : '') + '>' + esc(g) + (g === cls.autoAgeGroup ? ' (Auto)' : ' (Manual)') + '</option>';
-          }).join('');
-          grpEl.disabled = !cls.isBoundaryAge;
-          grpEl.value = cls.ageGroup;
+          if (!cls.autoAgeGroup && !cls.ageGroup) {
+            grpEl.innerHTML = '<option value="">Sin clasificar (sin edad)</option>';
+            grpEl.disabled = true;
+            grpEl.value = '';
+          } else {
+            var optsList = cls.isBoundaryAge ? cls.allowedManualGroups : [cls.autoAgeGroup];
+            grpEl.innerHTML = optsList.map(function (g) {
+              return '<option value="' + esc(g) + '"' + (cls.ageGroup === g ? ' selected' : '') + '>' + esc(g) + (g === cls.autoAgeGroup ? ' (Auto)' : ' (Manual)') + '</option>';
+            }).join('');
+            grpEl.disabled = !cls.isBoundaryAge;
+            grpEl.value = cls.ageGroup;
+          }
         }
         if (noteEl) {
           noteEl.style.color = cls.isBoundaryAge ? '#B45309' : 'var(--teal)';
@@ -4738,7 +5268,7 @@
         var patCls = classifyPatientAgeClient(pat, ageCfg);
         var patAgeGroup = patCls.ageGroup;
         var patHist = pat.historyNumber || pat.documentId || pat.id;
-        var t = (snap.telemetry && snap.telemetry[pat.bedId]) || { hr: 88, sbp: 116, dbp: 72, map: 87, spo2: 96, rr: 18, temp: 37.0, fio2: 40, peep: 8, rhythm: 'Sinusal' };
+        var t = (snap.telemetry && snap.telemetry[pat.bedId]) ? snap.telemetry[pat.bedId] : null;
         var encPatId = encodeURIComponent(String(pat.id || ''));
 
         var clinBedObj = (snap.beds || []).find(function (b) { return b.code === pat.bedId; }) || null;
@@ -4750,22 +5280,28 @@
 
         var bodyHtml = '';
         if (STATE.clinicalTab === 'telemetria') {
+          var realVitalsHtml = t
+            ? ('<div class="kpi-row" style="border-top-color:#1E293B;margin-top:12px;">' +
+                '<div><div class="kpi-lbl" style="color:#4ADE80;">FC (lpm)</div><div id="tel-hr" class="kpi-val mono" style="color:#4ADE80;">' + esc(t.hr) + '</div></div>' +
+                '<div><div class="kpi-lbl" style="color:#38BDF8;">SpO2 (%)</div><div id="tel-spo2" class="kpi-val mono" style="color:#38BDF8;">' + esc(t.spo2) + '</div></div>' +
+                '<div><div class="kpi-lbl" style="color:#FBBF24;">PA / PAM</div><div id="tel-bp" class="kpi-val mono" style="color:#FBBF24;">' + esc(t.sbp) + '/' + esc(t.dbp) + ' (' + esc(t.map) + ')</div></div>' +
+                '<div><div class="kpi-lbl" style="color:#CBD5E1;">Temp / FR</div><div id="tel-tr" class="kpi-val mono" style="color:#fff;">' + esc(t.temp) + '° · ' + esc(t.rr) + '</div></div>' +
+              '</div>')
+            : ('<div style="padding:18px 14px;border:1px dashed #334155;border-radius:10px;background:#0F172A;color:#CBD5E1;text-align:center;font-size:13px;line-height:1.5;">' +
+                '<div style="font-weight:700;color:#F8FAFC;margin-bottom:6px;">Sin telemetría de muestra local</div>' +
+                '<div style="font-size:12px;color:#94A3B8;margin-bottom:12px;">Los signos vitales simulados fueron eliminados. Abre el visor real de la cama o la central de monitoreo para consultar la señal en vivo del equipo.</div>' +
+                (clinTelHref ? '<a class="btn btn-teal" href="' + esc(clinTelHref) + '" data-tel-base="' + esc(clinTelHref) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Abrir Visor de Telemetría Real (' + esc(clinBedTarget) + ')</a>' : '') +
+              '</div>');
           bodyHtml =
             '<div class="monitor-box">' +
               '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;margin-bottom:10px;">' +
-                '<span class="mono" style="color:#7DD3FC;">MONITOR MULTIPARÁMETRO · ' + esc(pat.bedId) + ' · Sondeo cada 3s</span>' +
+                '<span class="mono" style="color:#7DD3FC;">TELEMETRÍA EN VIVO · ' + esc(pat.bedId) + '</span>' +
                 '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
-                  '<span class="mono">' + esc(pat.fullName) + ' · ' + esc(patAgeGroup) + '</span>' +
-                  '<a class="btn btn-teal" style="padding:5px 10px;font-size:11px;" href="' + esc(clinTelHref) + '" target="_blank" rel="noopener noreferrer">Abrir Visor Hoja Completa</a>' +
+                  '<span class="mono">' + esc(pat.fullName) + (patAgeGroup ? ' · ' + esc(patAgeGroup) : '') + '</span>' +
+                  (clinTelHref ? '<a class="btn btn-teal" style="padding:5px 10px;font-size:11px;" href="' + esc(clinTelHref) + '" data-tel-base="' + esc(clinTelHref) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Abrir Visor Hoja Completa</a>' : '') +
                 '</div>' +
               '</div>' +
-              '<canvas id="wave-canvas" width="760" height="145"></canvas>' +
-              '<div class="kpi-row" style="border-top-color:#1E293B;">' +
-                '<div><div class="kpi-lbl" style="color:#4ADE80;">FC (lpm)</div><div id="tel-hr" class="kpi-val mono" style="color:#4ADE80;">' + t.hr + '</div></div>' +
-                '<div><div class="kpi-lbl" style="color:#38BDF8;">SpO2 (%)</div><div id="tel-spo2" class="kpi-val mono" style="color:#38BDF8;">' + t.spo2 + '</div></div>' +
-                '<div><div class="kpi-lbl" style="color:#FBBF24;">PA / PAM</div><div id="tel-bp" class="kpi-val mono" style="color:#FBBF24;">' + t.sbp + '/' + t.dbp + ' (' + t.map + ')</div></div>' +
-                '<div><div class="kpi-lbl" style="color:#CBD5E1;">Temp / FR</div><div id="tel-tr" class="kpi-val mono" style="color:#fff;">' + t.temp + '° · ' + t.rr + '</div></div>' +
-              '</div>' +
+              realVitalsHtml +
             '</div>';
         } else if (STATE.clinicalTab === 'registros') {
           var rows = (STATE.patientClinical.flowsheets || []).map(function (f) {
@@ -4842,10 +5378,12 @@
 
         var encAge = encodeURIComponent(String(patAgeGroup || ''));
         var patOptions = pats.map(function (p) {
-          return '<option value="' + esc(p.id) + '"' + (p.id === pat.id ? ' selected' : '') + '>' + esc(p.bedId) + ' · ' + esc(p.fullName) + ' (' + esc(inferPatientAgeGroup_(p.age, p.ageGroup, p)) + ')</option>';
+          var pg = inferPatientAgeGroup_(p.age, p.ageGroup, p);
+          return '<option value="' + esc(p.id) + '"' + (p.id === pat.id ? ' selected' : '') + '>' + esc(p.bedId) + ' · ' + esc(p.fullName) + (pg ? (' (' + esc(pg) + ')') : '') + '</option>';
         }).join('');
-        var clinGrpOptsList = patCls.isBoundaryAge ? patCls.allowedManualGroups : [patCls.autoAgeGroup];
+        var clinGrpOptsList = patCls.isBoundaryAge ? patCls.allowedManualGroups : (patCls.autoAgeGroup ? [patCls.autoAgeGroup] : ['']);
         var clinGrpOptsHtml = clinGrpOptsList.map(function (g) {
+          if (!g) return '<option value="" selected>Sin clasificar (sin edad)</option>';
           return '<option value="' + esc(g) + '"' + (patCls.ageGroup === g ? ' selected' : '') + '>' + esc(g) + (g === patCls.autoAgeGroup ? ' (Auto)' : ' (Manual)') + '</option>';
         }).join('');
 
@@ -5010,59 +5548,41 @@
             '</div>' +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
               '<select style="width:auto;" onchange="STATE.selectedPatientId=this.value;STATE.clinicalDoctorAgeFilter=&#39;&#39;;loadPatientClinical(this.value);">' + patOptions + '</select>' +
-              (clinTelHref ? '<a class="btn btn-teal" href="' + esc(clinTelHref) + '" target="_blank" rel="noopener noreferrer">Visor Cama (' + esc(clinBedTarget) + ')</a>' : '') +
-              (centralTelHref ? '<a class="btn btn-light" href="' + esc(centralTelHref) + '" target="_blank" rel="noopener noreferrer">Central</a>' : '') +
-              (visorTelHref ? '<a class="btn btn-light" href="' + esc(visorTelHref) + '" target="_blank" rel="noopener noreferrer">Modo Visor TV</a>' : '') +
-              '<button type="button" class="btn ' + (STATE.clinicalTab === 'telemetria' ? 'btn-primary' : 'btn-light') + '" onclick="STATE.clinicalTab=&#39;telemetria&#39;;renderSection()">Monitor Local</button>' +
+              (clinTelHref ? '<a class="btn btn-teal" href="' + esc(clinTelHref) + '" data-tel-base="' + esc(clinTelHref) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Visor Cama (' + esc(clinBedTarget) + ')</a>' : '') +
+              (centralTelHref ? '<a class="btn btn-light" href="' + esc(centralTelHref) + '" data-tel-base="' + esc(centralTelHref) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Central</a>' : '') +
+              (visorTelHref ? '<a class="btn btn-light" href="' + esc(visorTelHref) + '" data-tel-base="' + esc(visorTelHref) + '" onclick="return refreshTelemetryLinkHref(this)" target="_blank" rel="noopener noreferrer">Modo Visor TV</a>' : '') +
+              '<button type="button" class="btn ' + (STATE.clinicalTab === 'telemetria' ? 'btn-primary' : 'btn-light') + '" onclick="STATE.clinicalTab=&#39;telemetria&#39;;renderSection()">Telemetría</button>' +
               '<button type="button" class="btn ' + (STATE.clinicalTab === 'registros' ? 'btn-primary' : 'btn-light') + '" onclick="STATE.clinicalTab=&#39;registros&#39;;renderSection()">Tabla de Registros</button>' +
               '<button type="button" class="btn ' + (STATE.clinicalTab === 'historia' ? 'btn-primary' : 'btn-light') + '" onclick="STATE.clinicalTab=&#39;historia&#39;;renderSection()">Historia Médica</button>' +
             '</div>' +
           '</div>' +
           bodyHtml +
           tratantesPanel;
-
-        if (STATE.clinicalTab === 'telemetria') startWaveCanvas(t.hr);
       }
 
       function updateTelemetryNumbersOnly() {
         var snap = STATE.snapshot;
+        if (!snap || !snap.telemetry) return;
         var pat = (snap.patients || []).find(function (p) { return p.id === STATE.selectedPatientId; });
-        if (!pat || !snap.telemetry || !snap.telemetry[pat.bedId]) return;
+        if (!pat || !snap.telemetry[pat.bedId]) return;
         var t = snap.telemetry[pat.bedId];
         var hrEl = document.getElementById('tel-hr');
-        if (!hrEl) return;
+        var spo2El = document.getElementById('tel-spo2');
+        var bpEl = document.getElementById('tel-bp');
+        var trEl = document.getElementById('tel-tr');
+        if (!hrEl || !spo2El || !bpEl || !trEl) return;
         hrEl.textContent = t.hr;
-        document.getElementById('tel-spo2').textContent = t.spo2;
-        document.getElementById('tel-bp').textContent = t.sbp + '/' + t.dbp + ' (' + t.map + ')';
-        document.getElementById('tel-tr').textContent = t.temp + '° · ' + t.rr;
+        spo2El.textContent = t.spo2;
+        bpEl.textContent = t.sbp + '/' + t.dbp + ' (' + t.map + ')';
+        trEl.textContent = t.temp + '° · ' + t.rr;
       }
 
-      function startWaveCanvas(hr) {
-        var canvas = document.getElementById('wave-canvas');
-        if (!canvas) return;
-        var ctx = canvas.getContext('2d');
-        var x = 0, prevEcg = 45, prevPleth = 110;
-        ctx.fillStyle = '#09111E';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        function tick(now) {
-          var nextX = (x + 2) % canvas.width;
-          ctx.fillStyle = '#09111E';
-          ctx.fillRect(nextX, 0, 14, canvas.height);
-          var phase = ((now / 1000) * Math.max(0.8, (hr || 86) / 60)) % 1;
-          var ecgOffset = (phase > 0.3 && phase < 0.34) ? -26 : (phase >= 0.34 && phase < 0.38) ? 9 : 0;
-          var ecgY = 45 + ecgOffset;
-          var plethY = 110 - (phase < 0.3 ? 16 * Math.sin((phase / 0.3) * Math.PI) : 0);
-          if (nextX > x) {
-            ctx.strokeStyle = '#22C55E'; ctx.lineWidth = 1.8;
-            ctx.beginPath(); ctx.moveTo(x, prevEcg); ctx.lineTo(nextX, ecgY); ctx.stroke();
-            ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 1.8;
-            ctx.beginPath(); ctx.moveTo(x, prevPleth); ctx.lineTo(nextX, plethY); ctx.stroke();
-          }
-          x = nextX; prevEcg = ecgY; prevPleth = plethY;
-          STATE.waveAnim = requestAnimationFrame(tick);
+      function startWaveCanvas() {
+        // Ondas sintéticas eliminadas: solo se muestra telemetría real desde el Visor/REST Mindray.
+        if (STATE.waveAnim && typeof cancelAnimationFrame === 'function') {
+          try { cancelAnimationFrame(STATE.waveAnim); } catch (e) {}
+          STATE.waveAnim = null;
         }
-        STATE.waveAnim = requestAnimationFrame(tick);
       }
 
       var WEB_VOICE_MAX_SECONDS = 300;
@@ -7936,6 +8456,186 @@
         }).syncTelemetryAccessPermissions();
       }
 
+      function getActiveEditAccessConfig() {
+        var snap = STATE.snapshot;
+        var raw = (snap && snap.editAccessConfig && typeof snap.editAccessConfig === 'object') ? snap.editAccessConfig : {};
+        return {
+          enabled: Boolean(raw.enabled),
+          allowedIps: Array.isArray(raw.allowedIps) ? raw.allowedIps.slice() : [],
+          allowOnDutyToday: raw.allowOnDutyToday !== false,
+          allowAdminsAlways: raw.allowAdminsAlways !== false,
+          enforcementMode: raw.enforcementMode === 'strict_duty_or_admin' ? 'strict_duty_or_admin' : 'ui_and_duty'
+        };
+      }
+
+      function saveEditAccessConfigAction(e) {
+        if (e && e.preventDefault) e.preventDefault();
+        var enEl = document.getElementById('edacc-enabled');
+        var ipEl = document.getElementById('edacc-ips');
+        var dutyEl = document.getElementById('edacc-duty');
+        var admEl = document.getElementById('edacc-admin');
+        var modeEl = document.getElementById('edacc-mode');
+        var payload = {
+          enabled: enEl ? Boolean(enEl.checked) : false,
+          allowedIpsText: ipEl ? String(ipEl.value || '') : '',
+          allowOnDutyToday: dutyEl ? Boolean(dutyEl.checked) : true,
+          allowAdminsAlways: admEl ? Boolean(admEl.checked) : true,
+          enforcementMode: modeEl ? String(modeEl.value || 'ui_and_duty') : 'ui_and_duty'
+        };
+        STATE.editAccessBusy = true;
+        renderSection();
+        google.script.run.withSuccessHandler(function (snap) {
+          STATE.editAccessBusy = false;
+          STATE.snapshot = snap;
+          STATE.draftEditAccessConfig = null;
+          STATE.editIpChecked = false;
+          renderSection();
+          toast('Reglas de edición por IP y guardia guardadas.');
+        }).withFailureHandler(function (err) {
+          STATE.editAccessBusy = false;
+          toast('Error guardando reglas de edición: ' + (err && err.message ? err.message : err));
+          renderSection();
+        }).updateEditAccessConfig(payload);
+      }
+
+      function getActiveUtiRestConfig() {
+        var raw = (STATE.snapshot && STATE.snapshot.utiRestConfig) || {};
+        return {
+          enabled: raw.enabled === true || String(raw.enabled).toLowerCase() === 'true',
+          baseUrl: String(raw.baseUrl || '').trim(),
+          cacheTtlSec: raw.cacheTtlSec ? Math.max(1, Math.min(60, Math.round(Number(raw.cacheTtlSec)))) : 5,
+          hasApiKey: Boolean(raw.hasApiKey),
+          lastTestAt: String(raw.lastTestAt || ''),
+          lastTestStatus: String(raw.lastTestStatus || 'idle'),
+          lastTestMessage: String(raw.lastTestMessage || 'Sin pruebas de conexión ejecutadas aún.'),
+          lastTestSummary: raw.lastTestSummary || null
+        };
+      }
+
+      function syncAdminUtiRestDraftFromDom() {
+        if (!STATE.draftUtiRestConfig) {
+          STATE.draftUtiRestConfig = JSON.parse(JSON.stringify(getActiveUtiRestConfig()));
+        }
+        var u = STATE.draftUtiRestConfig;
+        var elEn = document.getElementById('utirest-enabled');
+        var elUrl = document.getElementById('utirest-url');
+        var elKey = document.getElementById('utirest-api-key');
+        var elTtl = document.getElementById('utirest-ttl');
+        if (elEn) u.enabled = Boolean(elEn.checked);
+        if (elUrl) u.baseUrl = String(elUrl.value || '').trim();
+        if (elTtl) {
+          var t = Math.round(Number(elTtl.value || 5));
+          u.cacheTtlSec = isNaN(t) ? 5 : Math.max(1, Math.min(60, t));
+        }
+        if (elKey && String(elKey.value || '').trim() !== '') {
+          u.apiKey = String(elKey.value).trim();
+        }
+        return u;
+      }
+
+      function toggleUtiRestEnabledDraft(checked) {
+        syncAdminUtiRestDraftFromDom();
+        STATE.draftUtiRestConfig.enabled = Boolean(checked);
+        var badge = document.getElementById('utirest-enabled-badge');
+        if (badge) {
+          badge.textContent = checked ? 'Servicio REST ACTIVO (sin guardar)' : 'Servicio REST DESACTIVADO';
+          badge.style.color = checked ? '#047857' : '#64748B';
+          badge.style.background = checked ? '#ECFDF5' : '#F1F5F9';
+          badge.style.borderColor = checked ? '#A7F3D0' : '#CBD5E1';
+        }
+      }
+
+      function toggleUtiRestKeyVisibility() {
+        var inp = document.getElementById('utirest-api-key');
+        var btn = document.getElementById('utirest-toggle-key-btn');
+        if (!inp) return;
+        var isPass = inp.type === 'password';
+        inp.type = isPass ? 'text' : 'password';
+        if (btn) btn.textContent = isPass ? 'Ocultar' : 'Mostrar';
+      }
+
+      function saveUtiRestConfigAction(e) {
+        if (e && e.preventDefault) e.preventDefault();
+        var u = syncAdminUtiRestDraftFromDom();
+        var urlVal = String(u.baseUrl || '').trim();
+        if (urlVal && !/^https:\/\/(script\.google\.com|script\.googleusercontent\.com)(\/[^\s"'<>#]*)?$/i.test(urlVal)) {
+          toast('La URL debe usar HTTPS y pertenecer a script.google.com (terminada en /exec).');
+          return;
+        }
+        if (u.enabled && !urlVal) {
+          toast('Ingresa la URL HTTPS del servicio REST antes de activarlo.');
+          return;
+        }
+        var payload = {
+          enabled: Boolean(u.enabled),
+          baseUrl: urlVal,
+          cacheTtlSec: u.cacheTtlSec || 5
+        };
+        if (u.apiKey) payload.apiKey = u.apiKey;
+        STATE.utiRestBusy = true;
+        renderSection();
+        google.script.run.withSuccessHandler(function (snap) {
+          STATE.utiRestBusy = false;
+          STATE.snapshot = snap;
+          STATE.draftUtiRestConfig = null;
+          toast('Configuración del servicio REST guardada (' + (payload.enabled ? 'ACTIVO' : 'DESACTIVADO') + ').');
+          renderSection();
+        }).withFailureHandler(function (err) {
+          STATE.utiRestBusy = false;
+          toast('Error guardando servicio REST: ' + (err && err.message ? err.message : err));
+          renderSection();
+        }).updateUtiRestConfig(payload);
+      }
+
+      function clearUtiRestApiKeyAction() {
+        var u = syncAdminUtiRestDraftFromDom();
+        STATE.utiRestBusy = true;
+        renderSection();
+        google.script.run.withSuccessHandler(function (snap) {
+          STATE.utiRestBusy = false;
+          STATE.snapshot = snap;
+          STATE.draftUtiRestConfig = null;
+          toast('Clave API eliminada de ScriptProperties.');
+          renderSection();
+        }).withFailureHandler(function (err) {
+          STATE.utiRestBusy = false;
+          toast('No se pudo eliminar la clave: ' + (err && err.message ? err.message : err));
+          renderSection();
+        }).updateUtiRestConfig({
+          enabled: Boolean(u.enabled),
+          baseUrl: u.baseUrl || '',
+          cacheTtlSec: u.cacheTtlSec || 5,
+          clearApiKey: true
+        });
+      }
+
+      function testUtiRestConnectionAction() {
+        var u = syncAdminUtiRestDraftFromDom();
+        var urlVal = String(u.baseUrl || '').trim();
+        if (!urlVal) {
+          toast('Ingresa la URL HTTPS del servicio REST antes de probar.');
+          return;
+        }
+        var payload = { baseUrl: urlVal };
+        if (u.apiKey) payload.apiKey = u.apiKey;
+        STATE.utiRestTesting = true;
+        renderSection();
+        google.script.run.withSuccessHandler(function (res) {
+          STATE.utiRestTesting = false;
+          if (res && res.snapshot) STATE.snapshot = res.snapshot;
+          if (res && res.ok) {
+            toast(res.message || 'Conexión exitosa con el servicio REST.');
+          } else {
+            toast('Prueba fallida: ' + ((res && res.message) ? res.message : 'Verifica URL y clave API.'));
+          }
+          renderSection();
+        }).withFailureHandler(function (err) {
+          STATE.utiRestTesting = false;
+          toast('Error probando servicio REST: ' + (err && err.message ? err.message : err));
+          renderSection();
+        }).testUtiRestConnection(payload);
+      }
+
       function syncAdminBrandingDraftFromDom() {
         if (!STATE.draftBranding) return;
         var b = STATE.draftBranding;
@@ -9000,6 +9700,130 @@
             '</form>' +
           '</div>';
 
+        var utiRestDraft = STATE.draftUtiRestConfig || getActiveUtiRestConfig();
+        var utiRestState = getActiveUtiRestConfig();
+        var utiRestStatusColor = utiRestState.lastTestStatus === 'ok' ? '#047857' : (utiRestState.lastTestStatus === 'error' ? '#B91C1C' : '#475569');
+        var utiRestKeyBadge = utiRestState.hasApiKey
+          ? '<span style="padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;">Clave API guardada</span>'
+          : '<span style="padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;">Clave API pendiente</span>';
+        var utiRestConfigCardHtml =
+          '<div class="card" style="border-left:4px solid var(--teal);">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">' +
+              '<div>' +
+                '<h2 style="color:var(--navy);margin-bottom:4px;">Servicio REST de Solo Lectura · Central UTI Mindray</h2>' +
+                '<p style="font-size:12px;color:var(--muted);">Configura la URL del despliegue Web App (<span class="mono">UTI_REST_API_URL</span>) y su clave secreta (<span class="mono">UTI_REST_API_KEY</span>) para consultar camas, signos vitales HL7 y resúmenes clínicos mediante <strong>POST JSON</strong> de solo lectura.</p>' +
+              '</div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+                utiRestKeyBadge +
+                '<span id="utirest-enabled-badge" style="padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;border:1px solid ' + (utiRestDraft.enabled ? '#A7F3D0' : '#CBD5E1') + ';background:' + (utiRestDraft.enabled ? '#ECFDF5' : '#F1F5F9') + ';color:' + (utiRestDraft.enabled ? '#047857' : '#64748B') + ';">' + (utiRestDraft.enabled ? 'Servicio REST ACTIVO' : 'Servicio REST DESACTIVADO') + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<form onsubmit="saveUtiRestConfigAction(event)" style="display:grid;gap:10px;">' +
+              '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;color:var(--navy);font-weight:700;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:#F8FAFC;">' +
+                '<input type="checkbox" id="utirest-enabled" style="width:auto;"' + (utiRestDraft.enabled ? ' checked' : '') + ' onchange="toggleUtiRestEnabledDraft(this.checked)" />' +
+                '<span>Activar integración REST de solo lectura (Central UTI Mindray)</span>' +
+              '</label>' +
+              '<div style="display:grid;grid-template-columns:1fr minmax(130px,170px);gap:10px;align-items:end;">' +
+                '<div>' +
+                  '<label>URL del Servicio REST (HTTPS · /exec)</label>' +
+                  '<input id="utirest-url" type="url" class="input mono" style="font-size:11px;" value="' + esc(utiRestDraft.baseUrl || '') + '" placeholder="https://script.google.com/macros/s/TU_DEPLOYMENT_ID/exec" />' +
+                '</div>' +
+                '<div>' +
+                  '<label>TTL de caché (1–60 seg)</label>' +
+                  '<input id="utirest-ttl" type="number" min="1" max="60" class="input mono" value="' + esc(utiRestDraft.cacheTtlSec || 5) + '" />' +
+                '</div>' +
+              '</div>' +
+              '<div>' +
+                '<label>Clave API secreta (<span class="mono">UTI_REST_API_KEY</span> · solo escritura)</label>' +
+                '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
+                  '<input id="utirest-api-key" type="password" autocomplete="new-password" class="input mono" style="flex:1;min-width:220px;font-size:11px;" value="" placeholder="' + (utiRestState.hasApiKey ? 'Clave guardada en servidor (dejar vacío para conservar)' : 'Pegar valor de REST_API_KEY...') + '" />' +
+                  '<button type="button" id="utirest-toggle-key-btn" class="btn btn-light" onclick="toggleUtiRestKeyVisibility()">Mostrar</button>' +
+                  (utiRestState.hasApiKey ? '<button type="button" class="btn btn-light" style="color:#B91C1C;border-color:#FECACA;" onclick="clearUtiRestApiKeyAction()"' + (STATE.utiRestBusy || STATE.utiRestTesting ? ' disabled' : '') + '>Eliminar clave</button>' : '') +
+                '</div>' +
+              '</div>' +
+              '<div style="font-size:11px;color:var(--muted);background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:9px 11px;line-height:1.5;">' +
+                '<div><strong style="color:var(--navy);">Seguridad:</strong> la clave se almacena exclusivamente en <span class="mono">PropertiesService</span> del servidor (nunca vuelve al navegador ni se registra en auditoría). Las consultas envían <span class="mono">POST JSON</span> con <span class="mono">{"api":1,"token":"..."}</span> sin headers <span class="mono">Authorization</span> y omiten IPs/MACs por defecto.</div>' +
+                '<div style="margin-top:4px;color:' + utiRestStatusColor + ';font-weight:600;">Última prueba: ' + esc(utiRestState.lastTestMessage || 'Sin pruebas aún.') + (utiRestState.lastTestAt ? (' (' + esc(new Date(utiRestState.lastTestAt).toLocaleString('es-VE')) + ')') : '') + '</div>' +
+                (function () {
+                  var sum = utiRestState.lastTestSummary;
+                  if (!sum || typeof sum !== 'object' || sum.activeSignalBeds === undefined) return '';
+                  var activeCnt = Number(sum.activeSignalBeds || 0);
+                  var srvOcc = Number(sum.serverOccupiedBeds !== undefined ? sum.serverOccupiedBeds : (sum.occupiedBeds || 0));
+                  var staleCnt = Number(sum.staleOrOfflineOccupiedBeds || 0);
+                  var maxMin = Number(sum.maxAgeMinutes || 10);
+                  var diagList = Array.isArray(sum.bedDiagnostics) ? sum.bedDiagnostics : [];
+                  var reasonMap = {
+                    en_linea: 'Con señal',
+                    signos_recientes: 'Signos recientes',
+                    monitor_inactivo: 'Monitor inactivo',
+                    dato_antiguo: 'Dato antiguo',
+                    sin_signos: 'Sin signos vitales',
+                    sin_senal: 'Sin señal'
+                  };
+                  var fmtAge = function (m) {
+                    if (m === null || m === undefined || isNaN(Number(m))) return '—';
+                    var n = Number(m);
+                    if (n < 1) return '< 1 min';
+                    if (n < 60) return n + ' min';
+                    var h = Math.floor(n / 60);
+                    var rm = n % 60;
+                    return h < 24 ? (h + ' h' + (rm > 0 ? (' ' + rm + 'm') : '')) : (Math.floor(h / 24) + ' d');
+                  };
+                  var rowsHtml = '';
+                  for (var di = 0; di < diagList.length; di++) {
+                    var bd = diagList[di];
+                    var rowColor = bd.signalActive ? '#047857' : (bd.occupied ? '#B91C1C' : '#64748B');
+                    var sigLabel = reasonMap[bd.reason] || bd.reason || (bd.signalActive ? 'Con señal' : 'Sin señal');
+                    var monFlag = bd.isMonitorActive === true ? 'Sí' : (bd.isMonitorActive === false ? 'No' : '—');
+                    rowsHtml +=
+                      '<tr style="border-top:1px solid #E2E8F0;">' +
+                        '<td class="mono" style="padding:4px 6px;font-weight:700;color:var(--navy);">' + esc(bd.bed) + '</td>' +
+                        '<td style="padding:4px 6px;">' + (bd.occupied ? 'Sí' : 'No') + '</td>' +
+                        '<td style="padding:4px 6px;">' + monFlag + '</td>' +
+                        '<td style="padding:4px 6px;">' + (bd.hasRealVitals ? 'Sí' : 'No') + '</td>' +
+                        '<td class="mono" style="padding:4px 6px;">' + esc(fmtAge(bd.ageMinutes)) + '</td>' +
+                        '<td style="padding:4px 6px;font-weight:700;color:' + rowColor + ';">' + esc(sigLabel) + '</td>' +
+                      '</tr>';
+                  }
+                  return (
+                    '<div style="margin-top:8px;padding:8px 10px;border:1px solid ' + (srvOcc !== activeCnt ? '#FCD34D' : '#CBD5E1') + ';background:' + (srvOcc !== activeCnt ? '#FFFBEB' : '#FFFFFF') + ';border-radius:6px;">' +
+                      '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:11px;">' +
+                        '<span style="color:#047857;font-weight:700;">Con señal activa: ' + esc(activeCnt) + '</span>' +
+                        '<span style="color:#334155;font-weight:700;">Servidor reporta ocupadas: ' + esc(srvOcc) + '</span>' +
+                        '<span style="color:' + (staleCnt > 0 ? '#B91C1C' : '#64748B') + ';font-weight:700;">Sin señal / antiguas: ' + esc(staleCnt) + '</span>' +
+                      '</div>' +
+                      (srvOcc !== activeCnt
+                        ? '<div style="margin-top:4px;color:#92400E;">El servidor remoto está contando camas sin señal activa (antigüedad &gt; ' + esc(maxMin) + ' min o <span class="mono">isMonitorActive=false</span>) dentro de <span class="mono">occupiedBeds</span>. Este portal ahora solo considera ocupadas las camas con señal real.</div>'
+                        : '') +
+                      (diagList.length > 0
+                        ? '<details style="margin-top:6px;">' +
+                            '<summary style="cursor:pointer;color:var(--navy);font-weight:700;">Ver diagnóstico por cama (' + esc(diagList.length) + ')</summary>' +
+                            '<div style="overflow-x:auto;margin-top:6px;">' +
+                              '<table style="width:100%;border-collapse:collapse;font-size:10.5px;background:#FFFFFF;border:1px solid #E2E8F0;">' +
+                                '<thead><tr style="background:#F1F5F9;text-align:left;color:#475569;">' +
+                                  '<th style="padding:4px 6px;">Cama</th>' +
+                                  '<th style="padding:4px 6px;">occupied</th>' +
+                                  '<th style="padding:4px 6px;">isMonitorActive</th>' +
+                                  '<th style="padding:4px 6px;">Signos reales</th>' +
+                                  '<th style="padding:4px 6px;">Último dato</th>' +
+                                  '<th style="padding:4px 6px;">Estado</th>' +
+                                '</tr></thead>' +
+                                '<tbody>' + rowsHtml + '</tbody>' +
+                              '</table>' +
+                            '</div>' +
+                          '</details>'
+                        : '') +
+                    '</div>'
+                  );
+                })() +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<button type="submit" class="btn btn-primary"' + (STATE.utiRestBusy || STATE.utiRestTesting ? ' disabled' : '') + '>' + (STATE.utiRestBusy ? 'Guardando...' : 'Guardar Configuración REST') + '</button>' +
+                '<button type="button" class="btn btn-teal" onclick="testUtiRestConnectionAction()"' + (STATE.utiRestBusy || STATE.utiRestTesting ? ' disabled' : '') + '>' + (STATE.utiRestTesting ? 'Probando...' : 'Probar Conexión (health + beds)') + '</button>' +
+              '</div>' +
+            '</form>' +
+          '</div>';
+
         var matrixInfo = (snap && snap.matrixOriginInfo) ? snap.matrixOriginInfo : {
           sourceAccount: 'hceumc@gmail.com',
           isMatrixSession: false,
@@ -9222,6 +10046,52 @@
           areaLayoutCardHtml +
           ageConfigCardHtml +
           telemetryConfigCardHtml +
+          utiRestConfigCardHtml +
+          (function () {
+            var eaCfg = STATE.draftEditAccessConfig || getActiveEditAccessConfig();
+            return (
+              '<div class="card" style="border-left:4px solid #D97706;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">' +
+                  '<div>' +
+                    '<h2 style="color:var(--navy);margin-bottom:4px;">Control de Edición por IP Autorizada y Guardia del Día</h2>' +
+                    '<p style="font-size:12px;color:var(--muted);">Habilita botones de modificación únicamente desde equipos cuya IP esté autorizada o desde cualquier dispositivo para el <strong>personal fijo de guardia ese día</strong>.</p>' +
+                  '</div>' +
+                  '<span style="padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;border:1px solid ' + (eaCfg.enabled ? '#FCD34D' : '#CBD5E1') + ';background:' + (eaCfg.enabled ? '#FFFBEB' : '#F1F5F9') + ';color:' + (eaCfg.enabled ? '#92400E' : '#64748B') + ';">' + (eaCfg.enabled ? 'RESTRICCIÓN ACTIVA' : 'EDICIÓN LIBRE') + '</span>' +
+                '</div>' +
+                '<form onsubmit="saveEditAccessConfigAction(event)" style="display:grid;gap:10px;">' +
+                  '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-weight:700;color:var(--navy);">' +
+                    '<input type="checkbox" id="edacc-enabled" style="width:auto;"' + (eaCfg.enabled ? ' checked' : '') + ' />' +
+                    '<span>Activar restricción de botones de edición (IP autorizada o guardia de hoy)</span>' +
+                  '</label>' +
+                  '<div>' +
+                    '<label>IPs o rangos CIDR autorizados (uno por línea o separados por coma)</label>' +
+                    '<textarea id="edacc-ips" class="input mono" rows="3" style="font-size:11px;" placeholder="Ej. 190.200.10.15&#10;190.200.10.0/24">' + esc((eaCfg.allowedIps || []).join('\n')) + '</textarea>' +
+                  '</div>' +
+                  '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">' +
+                    '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:12px;">' +
+                      '<input type="checkbox" id="edacc-duty" style="width:auto;"' + (eaCfg.allowOnDutyToday ? ' checked' : '') + ' />' +
+                      '<span>Permitir al personal fijo de guardia hoy (cualquier dispositivo)</span>' +
+                    '</label>' +
+                    '<label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:12px;">' +
+                      '<input type="checkbox" id="edacc-admin" style="width:auto;"' + (eaCfg.allowAdminsAlways ? ' checked' : '') + ' />' +
+                      '<span>Permitir siempre a Administradores</span>' +
+                    '</label>' +
+                  '</div>' +
+                  '<div>' +
+                    '<label>Modo de verificación</label>' +
+                    '<select id="edacc-mode" class="input" style="max-width:440px;">' +
+                      '<option value="ui_and_duty"' + (eaCfg.enforcementMode !== 'strict_duty_or_admin' ? ' selected' : '') + '>Compatible con Apps Script (oculta botones fuera de IP/guardia)</option>' +
+                      '<option value="strict_duty_or_admin"' + (eaCfg.enforcementMode === 'strict_duty_or_admin' ? ' selected' : '') + '>Estricto en servidor (bloquea escrituras si no es guardia de hoy ni admin)</option>' +
+                    '</select>' +
+                  '</div>' +
+                  '<div style="font-size:11px;color:var(--muted);background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:8px 10px;line-height:1.45;">' +
+                    '<strong style="color:var(--navy);">Nota técnica:</strong> Google Apps Script no expone la IP real del visitante al servidor. La verificación de <strong>guardia hoy</strong> y <strong>administrador</strong> sí ocurre 100% en servidor; la IP se valida contra la lista sin revelarla al navegador (y con verificación real de conexión cuando se accede vía el proxy Node).' +
+                  '</div>' +
+                  '<div><button type="submit" class="btn btn-primary"' + (STATE.editAccessBusy ? ' disabled' : '') + '>' + (STATE.editAccessBusy ? 'Guardando...' : 'Guardar Reglas de Edición') + '</button></div>' +
+                '</form>' +
+              '</div>'
+            );
+          })() +
           '<div class="card">' +
             '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">' +
               '<div>' +
@@ -9295,6 +10165,7 @@
           STATE.draftAreaBeds = null;
           STATE.draftAgeConfig = null;
           STATE.draftTelemetryConfig = null;
+          STATE.draftUtiRestConfig = null;
           STATE.draftPostgresConfig = null;
           STATE.draftCalendarRoles = null;
           STATE.draftAccessGroups = null;
@@ -10248,16 +11119,22 @@
           gwEl.value = (cls.isPediatric && cls.gestationalWeeks !== '') ? String(cls.gestationalWeeks) : '';
         }
         if (grpEl) {
-          var opts = cls.isBoundaryAge ? cls.allowedManualGroups : [cls.autoAgeGroup];
-          grpEl.innerHTML = opts.map(function (g) {
-            return '<option value="' + esc(g) + '"' + (cls.ageGroup === g ? ' selected' : '') + '>' + esc(g) + '</option>';
-          }).join('');
-          grpEl.disabled = !cls.isBoundaryAge;
-          grpEl.value = cls.ageGroup;
+          if (!cls.autoAgeGroup && !cls.ageGroup) {
+            grpEl.innerHTML = '<option value="">Sin clasificar (sin edad)</option>';
+            grpEl.disabled = true;
+            grpEl.value = '';
+          } else {
+            var opts = cls.isBoundaryAge ? cls.allowedManualGroups : [cls.autoAgeGroup];
+            grpEl.innerHTML = opts.map(function (g) {
+              return '<option value="' + esc(g) + '"' + (cls.ageGroup === g ? ' selected' : '') + '>' + esc(g) + '</option>';
+            }).join('');
+            grpEl.disabled = !cls.isBoundaryAge;
+            grpEl.value = cls.ageGroup;
+          }
         }
         if (hintEl) {
           hintEl.style.color = cls.isBoundaryAge ? '#B45309' : 'var(--teal)';
-          hintEl.textContent = formatAgeSummaryClient(cls) + ' · ' + cls.boundaryReason + (!cls.isPediatric ? ' · Adulto (SAPS II, sin EG).' : ' · Pediátrico (PRISM III).');
+          hintEl.textContent = formatAgeSummaryClient(cls) + ' · ' + cls.boundaryReason + (!cls.autoAgeGroup ? '' : (!cls.isPediatric ? ' · Adulto (SAPS II, sin EG).' : ' · Pediátrico (PRISM III).'));
         }
         var adSaps = document.getElementById('ad-saps2');
         var adPrism = document.getElementById('ad-prism3');
@@ -10379,6 +11256,10 @@
       }
 
       function openAdmitModal(bedCode) {
+        if (!canManagePatients()) {
+          toast(getPatientManageReadOnlyReason());
+          return;
+        }
         STATE.admitSubmitting = false;
         var encBed = encodeURIComponent(String(bedCode || ''));
         var adMonthsOpts = '<option value="" selected>—</option>';
@@ -10560,6 +11441,10 @@
       }
 
       function openDischargeModal(bedCode, patId, patName) {
+        if (!canManagePatients()) {
+          toast(getPatientManageReadOnlyReason());
+          return;
+        }
         var encBed = encodeURIComponent(String(bedCode || ''));
         var encPat = encodeURIComponent(String(patId || ''));
         openModal(
@@ -10600,6 +11485,10 @@
       }
 
       function readyBed(bedCode) {
+        if (!canManagePatients()) {
+          toast(getPatientManageReadOnlyReason());
+          return;
+        }
         google.script.run.withSuccessHandler(function (snap) {
           STATE.snapshot = snap;
           renderSection();

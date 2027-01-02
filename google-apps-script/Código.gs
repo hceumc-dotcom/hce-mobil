@@ -55,7 +55,7 @@ const PATIENTS_HEADERS_ = [
   'authorizedCompanion', 'companionPhone',
   'attendingDoctor', 'treatingDoctorsJson',
   'status', 'admittedAt', 'dischargeDestination', 'dischargedAt', 'referralEntity',
-  'dischargeOutcome', 'deathCause',
+  'dischargeOutcome', 'deathCause', 'weightKg', 'heightCm', 'broselowZone',
 ];
 
 function traceLog_(step, info) {
@@ -670,13 +670,13 @@ function ensureDatabaseReady_(forceVerify) {
         name: TABS.PATIENTS,
         headers: PATIENTS_HEADERS_.slice(),
         rows: [
-          ['pat_01', 'UTI-01', 'Carlos Eduardo Marcano', 'V-11.428.910', 'HC-2026-0101', '', 64, '', '', '', '', 'Adulto', false, 'M', 'O+', 'Postoperatorio inmediato de revascularización miocárdica + HTA', 'Cardiovascular / Postoperatorio', 'Vigilancia', 'Cuidados Intermedios', 14, 4, 9, '', false, false, false, '', 'Quirófano', 'Dipirona', true, '', '', 'Dr. Alejandro Vargas', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
-          ['pat_02', 'UTI-02', 'Carmen Teresa Salazar', 'V-13.892.341', 'HC-2026-0102', '', 71, '', '', '', '', 'Adulto', false, 'F', 'A+', 'Choque séptico de foco pulmonar + SDRA moderado', 'Séptico / Infeccioso', 'Crítico', 'Cuidados Intensivos', 26, 11, 48, '', true, true, false, '', 'Emergencia', 'Penicilinas', true, '', '', 'Dr. Alejandro Vargas, Dr. Ricardo Quintero', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }, { name: 'Dr. Ricardo Quintero', role: 'Cardiología Intervencionista', specialty: 'Cardiología', phone: '+58 414 877 6204', email: 'rquintero@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
-          ['pat_03', 'UTI-03', 'Mateo Alejandro Velásquez', 'H-09.812.004', 'HC-2026-0103', '', 8, 0, '', false, '', 'Pediátrico', false, 'M', 'B+', 'Crisis asmática severa en destete de soporte ventilatorio no invasivo', 'Respiratorio', 'Estable', 'Cuidados Intermedios', '', '', '', 12, false, false, false, '', 'Emergencia', 'Ninguna conocida', true, '', '', 'Dra. Sofía Mendoza', JSON.stringify([{ name: 'Dra. Sofía Mendoza', role: 'Intensivistas · Médico Adjunto', specialty: 'Terapia Intensiva', phone: '+58 424 812 9045', email: 'smendoza@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
-          ['pat_04', 'UTI-04', 'Yolanda del Valle Rivas', 'V-10.344.219', 'HC-2026-0104', '', 67, '', '', '', '', 'Adulto', false, 'F', 'O-', 'Edema agudo de pulmón cardiogénico + Fibrilación auricular', 'Cardiovascular', 'Vigilancia', 'Cuidados Coronarios', 18, 6, 22, '', true, false, false, '', 'Hospitalización', 'Sulfamidas', true, '', '', 'Dra. Sofía Mendoza', JSON.stringify([{ name: 'Dra. Sofía Mendoza', role: 'Intensivistas · Médico Adjunto', specialty: 'Terapia Intensiva', phone: '+58 424 812 9045', email: 'smendoza@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
-          ['pat_05', 'UTI-05', 'RN Sofía Valentina Guerra', 'RN-2026-005', 'HC-2026-0105', '', 0, 1, 5, true, 34, 'Neonato', false, 'F', 'A-', 'Prematuro 34 sem (35d cronológicos / edad corregida -7d) en monitorización', 'Respiratorio', 'Vigilancia', 'Cuidados Intermedios', '', '', '', 14, false, false, false, '', 'Trauma Shock', 'Ninguna conocida', true, '', '', 'Dr. Alejandro Vargas', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
-          ['pat_07', 'UTI-07', 'Milagros Josefina Acosta', 'V-12.665.308', 'HC-2026-0107', '', 61, '', '', '', '', 'Adulto', false, 'F', 'O+', 'Neumonía nosocomial por K. pneumoniae BLEE + Insuficiencia respiratoria', 'Respiratorio', 'Crítico', 'Cuidados Intensivos', 28, 12, 52, '', true, true, true, 'Infectocontagioso', 'Hospitalización', 'AINEs', true, '', '', 'Dra. Sofía Mendoza', JSON.stringify([{ name: 'Dra. Sofía Mendoza', role: 'Intensivistas · Médico Adjunto', specialty: 'Terapia Intensiva', phone: '+58 424 812 9045', email: 'smendoza@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
-          ['pat_08', 'UTI-08', 'Héctor Ramón Patiño', 'V-8.441.520', 'HC-2026-0108', '', 69, '', '', '', '', 'Adulto', false, 'M', 'AB+', 'Bloqueo AV completo con marcapasos transitorio estable', 'Cardiovascular', 'Estable', 'Cuidados Coronarios', 11, 3, 8, '', false, false, false, '', 'Emergencia', 'Ninguna conocida', true, '', '', 'Dr. Alejandro Vargas', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', ''],
+          ['pat_01', 'UTI-01', 'Carlos Eduardo Marcano', 'V-11.428.910', 'HC-2026-0101', '', 64, '', '', '', '', 'Adulto', false, 'M', 'O+', 'Postoperatorio inmediato de revascularización miocárdica + HTA', 'Cardiovascular / Postoperatorio', 'Vigilancia', 'Cuidados Intermedios', 14, 4, 9, '', false, false, false, '', 'Quirófano', 'Dipirona', true, '', '', 'Dr. Alejandro Vargas', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
+          ['pat_02', 'UTI-02', 'Carmen Teresa Salazar', 'V-13.892.341', 'HC-2026-0102', '', 71, '', '', '', '', 'Adulto', false, 'F', 'A+', 'Choque séptico de foco pulmonar + SDRA moderado', 'Séptico / Infeccioso', 'Crítico', 'Cuidados Intensivos', 26, 11, 48, '', true, true, false, '', 'Emergencia', 'Penicilinas', true, '', '', 'Dr. Alejandro Vargas, Dr. Ricardo Quintero', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }, { name: 'Dr. Ricardo Quintero', role: 'Cardiología Intervencionista', specialty: 'Cardiología', phone: '+58 414 877 6204', email: 'rquintero@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
+          ['pat_03', 'UTI-03', 'Mateo Alejandro Velásquez', 'H-09.812.004', 'HC-2026-0103', '', 8, 0, '', false, '', 'Pediátrico', false, 'M', 'B+', 'Crisis asmática severa en destete de soporte ventilatorio no invasivo', 'Respiratorio', 'Estable', 'Cuidados Intermedios', '', '', '', 12, false, false, false, '', 'Emergencia', 'Ninguna conocida', true, '', '', 'Dra. Sofía Mendoza', JSON.stringify([{ name: 'Dra. Sofía Mendoza', role: 'Intensivistas · Médico Adjunto', specialty: 'Terapia Intensiva', phone: '+58 424 812 9045', email: 'smendoza@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
+          ['pat_04', 'UTI-04', 'Yolanda del Valle Rivas', 'V-10.344.219', 'HC-2026-0104', '', 67, '', '', '', '', 'Adulto', false, 'F', 'O-', 'Edema agudo de pulmón cardiogénico + Fibrilación auricular', 'Cardiovascular', 'Vigilancia', 'Cuidados Coronarios', 18, 6, 22, '', true, false, false, '', 'Hospitalización', 'Sulfamidas', true, '', '', 'Dra. Sofía Mendoza', JSON.stringify([{ name: 'Dra. Sofía Mendoza', role: 'Intensivistas · Médico Adjunto', specialty: 'Terapia Intensiva', phone: '+58 424 812 9045', email: 'smendoza@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
+          ['pat_05', 'UTI-05', 'RN Sofía Valentina Guerra', 'RN-2026-005', 'HC-2026-0105', '', 0, 1, 5, true, 34, 'Neonato', false, 'F', 'A-', 'Prematuro 34 sem (35d cronológicos / edad corregida -7d) en monitorización', 'Respiratorio', 'Vigilancia', 'Cuidados Intermedios', '', '', '', 14, false, false, false, '', 'Trauma Shock', 'Ninguna conocida', true, '', '', 'Dr. Alejandro Vargas', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
+          ['pat_07', 'UTI-07', 'Milagros Josefina Acosta', 'V-12.665.308', 'HC-2026-0107', '', 61, '', '', '', '', 'Adulto', false, 'F', 'O+', 'Neumonía nosocomial por K. pneumoniae BLEE + Insuficiencia respiratoria', 'Respiratorio', 'Crítico', 'Cuidados Intensivos', 28, 12, 52, '', true, true, true, 'Infectocontagioso', 'Hospitalización', 'AINEs', true, '', '', 'Dra. Sofía Mendoza', JSON.stringify([{ name: 'Dra. Sofía Mendoza', role: 'Intensivistas · Médico Adjunto', specialty: 'Terapia Intensiva', phone: '+58 424 812 9045', email: 'smendoza@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
+          ['pat_08', 'UTI-08', 'Héctor Ramón Patiño', 'V-8.441.520', 'HC-2026-0108', '', 69, '', '', '', '', 'Adulto', false, 'M', 'AB+', 'Bloqueo AV completo con marcapasos transitorio estable', 'Cardiovascular', 'Estable', 'Cuidados Coronarios', 11, 3, 8, '', false, false, false, '', 'Emergencia', 'Ninguna conocida', true, '', '', 'Dr. Alejandro Vargas', JSON.stringify([{ name: 'Dr. Alejandro Vargas', role: 'Intensivistas · Jefe de Unidad', specialty: 'Medicina Crítica', phone: '+58 414 789 4410', email: 'avargas@hce.com.ve' }]), 'active', new Date().toISOString(), '', '', '', '', '', '', '', ''],
         ],
       },
       {
@@ -725,15 +725,7 @@ function ensureDatabaseReady_(forceVerify) {
       {
         name: TABS.TELEMETRY,
         headers: ['bedCode', 'hr', 'sbp', 'dbp', 'map', 'spo2', 'rr', 'temp', 'fio2', 'peep', 'rhythm', 'updatedAt'],
-        rows: [
-          ['UTI-01', 96, 112, 68, 83, 96, 18, 37.2, 45, 8, 'Sinusal', new Date().toISOString()],
-          ['UTI-02', 118, 88, 52, 64, 91, 24, 38.4, 65, 12, 'Taquicardia Sinusal', new Date().toISOString()],
-          ['UTI-03', 88, 108, 66, 80, 98, 20, 36.7, 30, 5, 'Sinusal', new Date().toISOString()],
-          ['UTI-04', 108, 94, 58, 70, 93, 22, 37.9, 55, 10, 'FA Controlada', new Date().toISOString()],
-          ['UTI-05', 136, 74, 46, 55, 97, 42, 36.9, 30, 5, 'Sinusal Neonatal', new Date().toISOString()],
-          ['UTI-07', 124, 84, 49, 61, 89, 26, 38.8, 75, 14, 'Taquicardia Sinusal', new Date().toISOString()],
-          ['UTI-08', 78, 132, 78, 96, 99, 15, 36.6, 28, 5, 'Sinusal', new Date().toISOString()],
-        ],
+        rows: [],
       },
       {
         name: TABS.INTERNAL_PHONES,
@@ -2097,9 +2089,11 @@ function getLiveSnapshot() {
 function inferPatientAgeGroup_(ageVal, explicitGroup) {
   const clean = String(explicitGroup || '').trim();
   if (clean === 'Neonato' || clean === 'Pediátrico' || clean === 'Adulto') return clean;
+  if (ageVal === '' || ageVal === null || ageVal === undefined || String(ageVal).trim() === '') return '';
   const num = Number(ageVal);
-  if (!isNaN(num) && num === 0) return 'Neonato';
-  if (!isNaN(num) && num > 0 && num < 18) return 'Pediátrico';
+  if (isNaN(num)) return '';
+  if (num === 0) return 'Neonato';
+  if (num > 0 && num < 18) return 'Pediátrico';
   return 'Adulto';
 }
 
@@ -2163,12 +2157,34 @@ function classifyPatientAgeServer_(patientLike, ageConfigInput) {
   const birthDate = normalizeBirthDateYmd_(p.birthDate);
   const calcBd = birthDate ? calcAgeFromBirthDateAtRef_(birthDate, admittedAtIso) : null;
 
-  let rawAge = (p.age !== '' && p.age != null && !isNaN(Number(p.age))) ? Math.max(0, Math.floor(Number(p.age))) : 0;
-  let hasMonths = p.ageMonths !== '' && p.ageMonths != null && !isNaN(Number(p.ageMonths));
+  const hasAgeYears = p.age !== '' && p.age != null && String(p.age).trim() !== '' && !isNaN(Number(p.age));
+  let rawAge = hasAgeYears ? Math.max(0, Math.floor(Number(p.age))) : 0;
+  let hasMonths = p.ageMonths !== '' && p.ageMonths != null && String(p.ageMonths).trim() !== '' && !isNaN(Number(p.ageMonths));
   let rawAgeMonths = hasMonths ? Math.max(0, Math.min(11, Math.round(Number(p.ageMonths)))) : 0;
-  let hasDays = p.ageDays !== '' && p.ageDays != null && !isNaN(Number(p.ageDays));
+  let hasDays = p.ageDays !== '' && p.ageDays != null && String(p.ageDays).trim() !== '' && !isNaN(Number(p.ageDays));
   let rawAgeDaysInput = hasDays ? Math.max(0, Math.round(Number(p.ageDays))) : 0;
   let totalChronDays = 0;
+
+  if (!calcBd && !hasAgeYears && !hasMonths && !hasDays) {
+    return {
+      hasAge: false,
+      birthDate: '',
+      age: '',
+      ageMonths: '',
+      ageDays: '',
+      totalAgeDays: '',
+      isPreterm: '',
+      gestationalWeeks: '',
+      correctedAgeDays: '',
+      isPediatric: false,
+      autoAgeGroup: '',
+      isBoundaryAge: false,
+      boundaryReason: 'Sin edad registrada (clasificación etaria omitida).',
+      allowedManualGroups: [],
+      ageGroupManual: false,
+      ageGroup: '',
+    };
+  }
 
   if (calcBd) {
     rawAge = calcBd.years;
@@ -2265,6 +2281,7 @@ function classifyPatientAgeServer_(patientLike, ageConfigInput) {
   const storedGw = isPediatric ? (rawGw !== '' ? Number(rawGw) : (isPreterm ? 34 : '')) : '';
 
   return {
+    hasAge: true,
     birthDate: birthDate,
     age: rawAge,
     ageMonths: storedMonths,
@@ -2604,25 +2621,8 @@ function getLiveSnapshotInternal_(user) {
     presenceMap = touchUserPresence_(user && user.email, null);
   } catch (e) {}
 
+  // Telemetría de muestra eliminada: solo se muestra telemetría real desde el Visor/REST Mindray.
   const telemetry = {};
-  (baseData.telemetryBase || []).forEach(function (t) {
-    const hr = clampNum_(Number(t.hr) + randDelta_(2), 48, 165);
-    const sbp = clampNum_(Number(t.sbp) + randDelta_(2), 65, 195);
-    const dbp = clampNum_(Number(t.dbp) + randDelta_(2), 38, 120);
-    telemetry[t.bedCode] = {
-      bedCode: t.bedCode,
-      hr: hr,
-      sbp: sbp,
-      dbp: dbp,
-      map: Math.round((sbp + 2 * dbp) / 3),
-      spo2: clampNum_(Number(t.spo2) + randDelta_(1), 84, 100),
-      rr: clampNum_(Number(t.rr) + randDelta_(1), 10, 38),
-      temp: Number(clampNum_(Number(t.temp) + (Math.random() * 0.1 - 0.05), 35.2, 40.5).toFixed(1)),
-      fio2: Number(t.fio2) || 40,
-      peep: Number(t.peep) || 8,
-      rhythm: t.rhythm || 'Sinusal',
-    };
-  });
 
   const calRoles = getCalendarRolesConfig_();
   const calCfgMap = {};
@@ -2683,7 +2683,7 @@ function getLiveSnapshotInternal_(user) {
     alerts: baseData.alerts,
     telemetry: telemetry,
     internalDirectory: baseData.internalDirectory || [],
-    staffContacts: buildStaffRosterForChat_(presenceMap, buildTodayDutyStaffList_(null, presenceMap)),
+    staffContacts: [],
     presenceMap: presenceMap,
     financialRecords: financialRecords,
     normativaConfig: (isAdmin || userCanAccessSection_(user, 'normativa')) ? (baseData.normativaConfig || getNormativaConfig_()) : getDefaultNormativaConfig_(),
@@ -2694,6 +2694,12 @@ function getLiveSnapshotInternal_(user) {
     currentUser: user,
     serverTime: new Date().toISOString(),
   };
+  const todayDutyList = buildTodayDutyStaffList_(null, presenceMap);
+  const isOnDutyToday = isUserOnDutyToday_(user, todayDutyList);
+  payload.staffContacts = buildStaffRosterForChat_(presenceMap, todayDutyList);
+  payload.editAccess = evaluateEditAccess_(user, todayDutyList);
+  payload.isOnDutyToday = isOnDutyToday;
+  payload.canManagePatients = Boolean(isAdmin || isOnDutyToday);
 
   if (isAdmin) {
     let adminCachedJson = null;
@@ -2714,6 +2720,8 @@ function getLiveSnapshotInternal_(user) {
         auditLogs: readTabObjects_(TABS.AUDIT).slice(-150).reverse(),
         accessLogs: readTabObjects_(TABS.ACCESS_LOG).slice(-150).reverse(),
         postgresConfig: getPostgresConfigForClient_(),
+        utiRestConfig: getUtiRestConfigForClient_(),
+        editAccessConfig: getEditAccessConfigForClient_(),
       };
       try {
         const admStr = JSON.stringify(adminData);
@@ -2728,6 +2736,8 @@ function getLiveSnapshotInternal_(user) {
     payload.auditLogs = adminData.auditLogs;
     payload.accessLogs = adminData.accessLogs || [];
     payload.postgresConfig = adminData.postgresConfig || getPostgresConfigForClient_();
+    payload.utiRestConfig = adminData.utiRestConfig || getUtiRestConfigForClient_();
+    payload.editAccessConfig = adminData.editAccessConfig || getEditAccessConfigForClient_();
     payload.mobileVerifyConfig = getMobileVerifyConfigSafe_();
     payload.databaseInfo = getDatabaseInfoSafe_();
   }
@@ -2742,7 +2752,7 @@ function invalidateCache_() {
       'hce_uti_snapshot_v1', 'hce_uti_admin_v1',
       'hce_uti_snapshot_v3', 'hce_uti_admin_v3',
       'hce_uti_snapshot_v4', 'hce_uti_snapshot_v5', 'hce_uti_admin_v4',
-      'hce_pg_cfg_v1', 'hce_acc_cfg_v1',
+      'hce_pg_cfg_v1', 'hce_acc_cfg_v1', 'hce_uti_rest_cfg_v1',
       ENCRYPTED_CONFIG_CACHE_KEY_,
     ]);
   } catch (e) {}
@@ -2754,6 +2764,7 @@ function invalidateCache_() {
 
 function admitPatient(form) {
   const user = requireClinicalUser_('ocupacion');
+  assertCanManagePatients_(user);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -2866,6 +2877,9 @@ function admitPatient(form) {
       referralEntity: '',
       dischargeOutcome: '',
       deathCause: '',
+      weightKg: form.weightKg !== undefined && form.weightKg !== '' && !isNaN(Number(form.weightKg)) ? Number(form.weightKg) : '',
+      heightCm: form.heightCm !== undefined && form.heightCm !== '' && !isNaN(Number(form.heightCm)) ? Number(form.heightCm) : '',
+      broselowZone: String(form.broselowZone || '').trim().slice(0, 48),
     };
 
     // Cerrar cualquier registro activo previo en la misma cama para evitar pacientes duplicados en Patients
@@ -2905,6 +2919,7 @@ function admitPatient(form) {
 
 function dischargePatient(bedCode, patientId, outcome, destination, referralEntity, deathCause) {
   const user = requireClinicalUser_('ocupacion');
+  assertCanManagePatients_(user);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -2976,6 +2991,7 @@ function dischargePatient(bedCode, patientId, outcome, destination, referralEnti
 
 function markBedReady(bedCode) {
   const user = requireClinicalUser_('ocupacion');
+  assertCanManagePatients_(user);
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -8954,6 +8970,7 @@ function syncMobilePortalCache_(calShiftsData) {
   const branding = getBrandingConfig_();
   let logoSafe = String(branding.logoUrl || '');
   if (logoSafe.length > 48000) logoSafe = '';
+  const telCfgSync = getTelemetryConfig_();
   const portalMeta = {
     unitCode: inferUnitCodeFromAreaName_(branding.areaName),
     unitName: String(branding.areaName || 'Unidad de Terapia Intensiva'),
@@ -8961,6 +8978,7 @@ function syncMobilePortalCache_(calShiftsData) {
     logoUrl: logoSafe,
     primaryColor: (branding.colors && branding.colors.primary) || '#0B2D52',
     accentColor: (branding.colors && branding.colors.accent) || '#0D9488',
+    telemetryUrl: String((telCfgSync && telCfgSync.telemetryUrl) || DEFAULT_TELEMETRY_VIEWER_URL || ''),
   };
 
   const contactsMap = buildContactsEmailLookupMap_();
@@ -9176,12 +9194,30 @@ function getLauncherSummaryPublic_(params) {
     return false;
   });
 
+  const myReadSetPortal = {};
+  try {
+    const syncRowsRead = readTabObjects_(TABS.MOBILE_SYNC) || [];
+    const readRow = syncRowsRead.find(function (r) { return String(r.key || '') === 'read_messages_map'; });
+    if (readRow && readRow.valueJson) {
+      const readMap = JSON.parse(String(readRow.valueJson)) || {};
+      const myKey = canonicalGmailKey_(resolvedEmail) || extractCleanEmail_(resolvedEmail);
+      const list = readMap[myKey];
+      if (Array.isArray(list)) {
+        list.forEach(function (id) {
+          const cid = String(id || '').trim();
+          if (cid) myReadSetPortal[cid] = true;
+        });
+      }
+    }
+  } catch (e) {}
+
   const sortedMsgs = filteredMsgs.slice().sort(function (a, b) {
     return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
   }).slice(0, 120).map(function (m) {
     const normM = normalizeMessageRecordForClient_(m);
+    const isOwn = Boolean(normM.senderEmail && emailsEquivalent_(normM.senderEmail, resolvedEmail));
     normM.unit = unit;
-    normM.isRead = false;
+    normM.isRead = isOwn || Boolean(myReadSetPortal[normM.id]);
     return normM;
   });
 
@@ -9199,23 +9235,37 @@ function getLauncherSummaryPublic_(params) {
     };
   });
 
+  const forceDutyRefresh = String((params && params.refreshDuty) || '') === '1';
+  const tzDuty = Session.getScriptTimeZone() || 'America/Caracas';
+  const todayDutyYmd = Utilities.formatDate(new Date(), tzDuty, 'yyyy-MM-dd');
   let dutyStaff = [];
-  try {
-    const syncRows = readTabObjects_(TABS.MOBILE_SYNC) || [];
-    const shiftRow = syncRows.find(function (r) { return String(r.key || '') === 'today_shifts'; });
-    if (shiftRow && shiftRow.valueJson) {
-      const parsedShifts = JSON.parse(String(shiftRow.valueJson));
-      if (Array.isArray(parsedShifts)) {
-        dutyStaff = parsedShifts.map(function (d) {
-          const st = resolveOnlineStateFromPresence_(d.email || '', presenceMap, Boolean(d.isOnDutyToday));
-          return Object.assign({}, d, { onlineStatus: st.onlineStatus, lastSeenAt: st.lastSeenAt });
-        });
+  if (!forceDutyRefresh) {
+    try {
+      const syncRows = readTabObjects_(TABS.MOBILE_SYNC) || [];
+      const shiftRow = syncRows.find(function (r) { return String(r.key || '') === 'today_shifts'; });
+      if (shiftRow && shiftRow.valueJson && shiftRow.updatedAt) {
+        const sd = new Date(String(shiftRow.updatedAt));
+        const isFreshToday = !isNaN(sd.getTime()) &&
+          Utilities.formatDate(sd, tzDuty, 'yyyy-MM-dd') === todayDutyYmd &&
+          (Date.now() - sd.getTime()) <= 5 * 60 * 1000;
+        if (isFreshToday) {
+          const parsedShifts = JSON.parse(String(shiftRow.valueJson));
+          if (Array.isArray(parsedShifts)) {
+            dutyStaff = parsedShifts.map(function (d) {
+              const st = resolveOnlineStateFromPresence_(d.email || '', presenceMap, Boolean(d.isOnDutyToday));
+              return Object.assign({}, d, { onlineStatus: st.onlineStatus, lastSeenAt: st.lastSeenAt });
+            });
+          }
+        }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
   if (!dutyStaff.length) {
     try { dutyStaff = buildTodayDutyStaffList_(null, presenceMap); } catch (e) {}
   }
+  const dutyRefreshedAt = new Date().toISOString();
+  const telCfgSummary = getTelemetryConfig_();
+  const telViewerBaseUrl = String((telCfgSummary && telCfgSummary.telemetryUrl) || DEFAULT_TELEMETRY_VIEWER_URL || '').trim();
 
   const staffContacts = buildStaffRosterForChat_(presenceMap, dutyStaff);
   const pendingResp = getVerifyPendingPublic_(resolvedEmail);
@@ -9230,6 +9280,8 @@ function getLauncherSummaryPublic_(params) {
     logoUrl: (branding && branding.logoUrl && String(branding.logoUrl).length < 48000) ? String(branding.logoUrl) : '',
     primaryColor: (branding && branding.colors && branding.colors.primary) || '#0B2D52',
     accentColor: (branding && branding.colors && branding.colors.accent) || '#0D9488',
+    telemetryUrl: telViewerBaseUrl,
+    dutyRefreshedAt: dutyRefreshedAt,
     mode: mode,
     email: resolvedEmail,
     resolvedEmail: resolvedEmail,
@@ -9240,7 +9292,7 @@ function getLauncherSummaryPublic_(params) {
     activeBadgeCount: mode === 'doctor' ? doctorPatients.length : allPatients.length,
     criticalCount: allPatients.filter(function (p) { return String(p.severity || '').toLowerCase().indexOf('cr') !== -1; }).length,
     ventilatedCount: allPatients.filter(function (p) { return String(p.ventilated || '').toLowerCase() === 'true' || p.ventilated === true; }).length,
-    unreadMessages: sortedMsgs.length,
+    unreadMessages: sortedMsgs.filter(function (m) { return !m.isRead; }).length,
     activeAlertsCount: sortedAlerts.filter(function (a) { return a.status === 'active'; }).length,
     pendingApprovalsCount: pendingResp.pending.length,
     messages: sortedMsgs,
@@ -9258,16 +9310,19 @@ function getLauncherSummaryPublic_(params) {
         return (primaryDoc && primaryDoc.email && emailsEquivalent_(sc.email, primaryDoc.email)) ||
           (p.attendingDoctor && sc.name && String(p.attendingDoctor).toLowerCase().indexOf(sc.name.toLowerCase()) !== -1);
       });
+      const bedCodeVal = String(p.bedId || p.bedCode || 'Cama');
       return {
         id: String(p.id || ''),
-        bedCode: String(p.bedId || p.bedCode || 'Cama'),
+        bedCode: bedCodeVal,
         fullName: String(p.fullName || 'Paciente'),
         initials: initials,
         severity: String(p.severity || 'Estable'),
+        careLevel: String(p.careLevel || linkedFull.careLevel || ''),
         ventilated: String(p.ventilated || '').toLowerCase() === 'true' || p.ventilated === true,
         attendingDoctor: String(p.attendingDoctor || (primaryDoc && primaryDoc.name) || ''),
         doctorPhone: String((primaryDoc && primaryDoc.phone) || (docMatch && docMatch.phone) || ''),
         companionPhone: String(linkedFull.companionPhone || ''),
+        telemetryBedUrl: buildTelemetryViewerUrl_(telViewerBaseUrl, 'visor_por_cama', bedCodeVal, telCfgSummary && telCfgSummary.defaultRotSec),
       };
     }),
     serverTime: new Date().toISOString(),
@@ -9284,7 +9339,61 @@ function doPost(e) {
       return buildJsonResponse_(res);
     }
     if (action === 'launcherAck') {
-      return buildJsonResponse_({ ok: true, id: String(body.id || ''), status: 'acknowledged' });
+      const id = String(body.id || '').trim();
+      const ids = Array.isArray(body.ids)
+        ? body.ids.map(function (x) { return String(x || '').trim(); }).filter(Boolean)
+        : (id ? [id] : []);
+      const type = String(body.type || 'message');
+      const rawEmail = String(body.email || '').trim().toLowerCase();
+      if (type === 'alert' && id) {
+        try {
+          updateRowByKey_(TABS.ALERTS, 'id', id, { status: 'acknowledged', acknowledgedByName: rawEmail || 'Equipo Móvil' });
+          invalidateCache_();
+        } catch (e) {}
+      } else if (type === 'message' && ids.length > 0 && rawEmail) {
+        try {
+          const myKey = canonicalGmailKey_(rawEmail) || extractCleanEmail_(rawEmail);
+          if (myKey) {
+            const ss = getSpreadsheet_();
+            let syncSheet = ss.getSheetByName(TABS.MOBILE_SYNC);
+            if (!syncSheet) {
+              syncSheet = ss.insertSheet(TABS.MOBILE_SYNC);
+              syncSheet.appendRow(['key', 'valueJson', 'updatedAt']);
+            }
+            const vals = syncSheet.getDataRange().getValues();
+            let rowIdx = -1;
+            let readMap = {};
+            for (let r = 1; r < vals.length; r++) {
+              if (String(vals[r][0] || '').trim() === 'read_messages_map') {
+                rowIdx = r + 1;
+                try { readMap = JSON.parse(String(vals[r][1] || '{}')) || {}; } catch (pe) { readMap = {}; }
+                break;
+              }
+            }
+            const existing = Array.isArray(readMap[myKey]) ? readMap[myKey].slice() : [];
+            const seen = {};
+            existing.forEach(function (eid) { seen[String(eid)] = true; });
+            ids.forEach(function (mid) {
+              if (!seen[mid]) {
+                existing.push(mid);
+                seen[mid] = true;
+              }
+            });
+            readMap[myKey] = existing.length > 180 ? existing.slice(existing.length - 180) : existing;
+            const jsonStr = JSON.stringify(readMap);
+            const nowIso = new Date().toISOString();
+            if (jsonStr.length <= 45000) {
+              if (rowIdx > 0) {
+                syncSheet.getRange(rowIdx, 2, 1, 2).setValues([[jsonStr, nowIso]]);
+              } else {
+                syncSheet.appendRow(['read_messages_map', jsonStr, nowIso]);
+              }
+              SpreadsheetApp.flush();
+            }
+          }
+        } catch (e) {}
+      }
+      return buildJsonResponse_({ ok: true, id: id, ids: ids, status: 'acknowledged' });
     }
     if (action === 'presence') {
       const rawEmail = String(body.email || '').trim().toLowerCase();
@@ -10575,3 +10684,1649 @@ function randDelta_(maxStep) {
 function clampNum_(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
+
+// ============================================================================
+// SERVICIO REST-LIKE DE SOLO LECTURA: CENTRAL UTI MINDRAY
+// ============================================================================
+
+const UTI_REST_SCRIPT_PROP_KEY_ = 'UTI_REST_API_KEY';
+const UTI_REST_CONFIG_KEY_ = 'UTI_REST_CONFIG_JSON';
+const UTI_REST_STATUS_KEY_ = 'UTI_REST_STATUS_JSON';
+const UTI_REST_CACHE_KEY_ = 'hce_uti_rest_cfg_v1';
+
+function validateUtiRestUrl_(rawUrl) {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) {
+    return { ok: false, url: '', reason: 'Falta la URL HTTPS del servicio REST (Central UTI Mindray).' };
+  }
+  const m = clean.match(/^https:\/\/(script\.google\.com|script\.googleusercontent\.com)(\/[^\s"'<>#]*)?$/i);
+  if (!m) {
+    return {
+      ok: false,
+      url: '',
+      reason: 'La URL debe usar HTTPS y apuntar a un despliegue de script.google.com (terminado en /exec).',
+    };
+  }
+  return { ok: true, url: clean, reason: '' };
+}
+
+function redactUtiRestSecret_(text, secret) {
+  const s = String(text || '');
+  const sec = String(secret || '').trim();
+  if (!sec || !s) return s;
+  return s.split(sec).join('[REDACTED]');
+}
+
+function getUtiRestConfigInternal_() {
+  const sc = CacheService.getScriptCache();
+  try {
+    const cached = sc.get(UTI_REST_CACHE_KEY_);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  let baseCfg = {
+    enabled: false,
+    baseUrl: '',
+    cacheTtlSec: 5,
+  };
+  let statusObj = {
+    lastTestAt: '',
+    lastTestStatus: 'idle',
+    lastTestMessage: 'Sin pruebas de conexión ejecutadas aún.',
+    lastTestSummary: null,
+  };
+
+  try {
+    const cfgMap = readConfigMap_();
+    if (cfgMap[UTI_REST_CONFIG_KEY_]) {
+      const parsed = JSON.parse(String(cfgMap[UTI_REST_CONFIG_KEY_]));
+      if (parsed && typeof parsed === 'object') {
+        baseCfg = {
+          enabled: toBool_(parsed.enabled),
+          baseUrl: String(parsed.baseUrl || '').trim().slice(0, 500),
+          cacheTtlSec: clampNum_(Math.round(Number(parsed.cacheTtlSec) || 5), 1, 60),
+        };
+      }
+    }
+    if (cfgMap[UTI_REST_STATUS_KEY_]) {
+      const parsedSt = JSON.parse(String(cfgMap[UTI_REST_STATUS_KEY_]));
+      if (parsedSt && typeof parsedSt === 'object') {
+        statusObj = Object.assign({}, statusObj, parsedSt);
+      }
+    }
+  } catch (e) {}
+
+  const out = Object.assign({}, baseCfg, statusObj);
+  try { sc.put(UTI_REST_CACHE_KEY_, JSON.stringify(out), 60); } catch (e) {}
+  return out;
+}
+
+function getUtiRestConfigForClient_() {
+  const cfg = getUtiRestConfigInternal_();
+  let hasApiKey = false;
+  try {
+    hasApiKey = Boolean(String(PropertiesService.getScriptProperties().getProperty(UTI_REST_SCRIPT_PROP_KEY_) || '').trim());
+  } catch (e) {}
+  return {
+    enabled: Boolean(cfg.enabled),
+    baseUrl: String(cfg.baseUrl || ''),
+    cacheTtlSec: clampNum_(Math.round(Number(cfg.cacheTtlSec) || 5), 1, 60),
+    hasApiKey: hasApiKey,
+    lastTestAt: String(cfg.lastTestAt || ''),
+    lastTestStatus: String(cfg.lastTestStatus || 'idle'),
+    lastTestMessage: String(cfg.lastTestMessage || ''),
+    lastTestSummary: cfg.lastTestSummary || null,
+  };
+}
+
+function saveUtiRestStatusSilent_(patch) {
+  try {
+    const cur = getUtiRestConfigInternal_();
+    const nextStatus = {
+      lastTestAt: patch.lastTestAt !== undefined ? String(patch.lastTestAt || '') : String(cur.lastTestAt || ''),
+      lastTestStatus: patch.lastTestStatus ? String(patch.lastTestStatus) : String(cur.lastTestStatus || 'idle'),
+      lastTestMessage: String(patch.lastTestMessage !== undefined ? patch.lastTestMessage : (cur.lastTestMessage || '')).slice(0, 320),
+      lastTestSummary: patch.lastTestSummary !== undefined ? patch.lastTestSummary : (cur.lastTestSummary || null),
+    };
+    upsertConfigKey_(UTI_REST_STATUS_KEY_, JSON.stringify(nextStatus));
+    try { CacheService.getScriptCache().remove(UTI_REST_CACHE_KEY_); } catch (e) {}
+  } catch (e) {}
+}
+
+function updateUtiRestConfig(payload) {
+  const admin = requireAdminUser_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const enabled = Boolean(p.enabled);
+    const rawUrl = String(p.baseUrl || '').trim().slice(0, 500);
+    if (rawUrl) {
+      const check = validateUtiRestUrl_(rawUrl);
+      if (!check.ok) {
+        throw new Error(check.reason);
+      }
+    } else if (enabled) {
+      throw new Error('Ingresa la URL HTTPS del servicio REST antes de activar la integración.');
+    }
+
+    const cacheTtlSec = clampNum_(Math.round(Number(p.cacheTtlSec) || 5), 1, 60);
+    upsertConfigKey_(UTI_REST_CONFIG_KEY_, JSON.stringify({
+      enabled: enabled,
+      baseUrl: rawUrl,
+      cacheTtlSec: cacheTtlSec,
+    }));
+
+    const props = PropertiesService.getScriptProperties();
+    let keyNote = 'clave sin cambios';
+    if (p.clearApiKey === true) {
+      props.deleteProperty(UTI_REST_SCRIPT_PROP_KEY_);
+      keyNote = 'clave eliminada';
+    } else if (p.apiKey !== undefined && String(p.apiKey).trim() !== '') {
+      const cleanKey = String(p.apiKey).trim().slice(0, 512);
+      props.setProperty(UTI_REST_SCRIPT_PROP_KEY_, cleanKey);
+      keyNote = 'clave actualizada en ScriptProperties';
+    }
+
+    const safeTarget = rawUrl ? rawUrl.split('?')[0].slice(0, 90) : 'Central UTI Mindray REST';
+    logAudit_(
+      admin.email,
+      'UTI_REST_CONFIG',
+      safeTarget,
+      (enabled ? 'ACTIVADO' : 'DESACTIVADO') + ' · TTL ' + cacheTtlSec + 's · ' + keyNote
+    );
+    invalidateCache_();
+    return getLiveSnapshotInternal_(admin);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function invokeUtiRestPost_(baseUrl, apiKey, resource, optionsObj) {
+  const urlCheck = validateUtiRestUrl_(baseUrl);
+  if (!urlCheck.ok) {
+    return { ok: false, code: 400, error: 'INVALID_ENDPOINT_URL', message: urlCheck.reason, data: null };
+  }
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    return {
+      ok: false,
+      code: 503,
+      error: 'REST_API_KEY_NOT_CONFIGURED',
+      message: 'Falta la clave secreta UTI_REST_API_KEY. Guárdala en Configuración antes de probar.',
+      data: null,
+    };
+  }
+
+  const reqBody = {
+    api: 1,
+    token: cleanKey,
+    resource: String(resource || 'health'),
+  };
+  if (optionsObj && typeof optionsObj === 'object') {
+    const keys = Object.keys(optionsObj);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k !== 'api' && k !== 'token' && k !== 'resource' && optionsObj[k] !== undefined) {
+        reqBody[k] = optionsObj[k];
+      }
+    }
+  }
+
+  try {
+    const resp = UrlFetchApp.fetch(urlCheck.url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify(reqBody),
+      followRedirects: true,
+      muteHttpExceptions: true,
+    });
+    const httpCode = resp.getResponseCode();
+    const rawText = String(resp.getContentText() || '');
+    if (httpCode < 200 || httpCode >= 300) {
+      return {
+        ok: false,
+        code: httpCode || 502,
+        error: 'HTTP_ERROR',
+        message: 'El servicio respondió con HTTP ' + httpCode + '.',
+        data: null,
+      };
+    }
+    let parsed = null;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (eJson) {
+      const looksHtml = /^\s*</.test(rawText);
+      return {
+        ok: false,
+        code: 502,
+        error: 'INVALID_JSON_RESPONSE',
+        message: looksHtml
+          ? 'El servicio devolvió HTML en lugar de JSON. Verifica que la URL termine en /exec y permita acceso al despliegue.'
+          : 'El servicio devolvió un JSON inválido.',
+        data: null,
+      };
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.ok !== true || (typeof parsed.code === 'number' && parsed.code >= 400)) {
+      const errCode = (parsed && typeof parsed.code === 'number') ? parsed.code : 502;
+      const errKey = (parsed && parsed.error) ? String(parsed.error) : 'API_ERROR';
+      const errMsg = (parsed && parsed.message)
+        ? redactUtiRestSecret_(String(parsed.message), cleanKey)
+        : ('Error ' + errCode + ' (' + errKey + ').');
+      return {
+        ok: false,
+        code: errCode,
+        error: errKey,
+        message: errMsg.slice(0, 260),
+        data: null,
+      };
+    }
+    return {
+      ok: true,
+      code: Number(parsed.code || 200),
+      error: '',
+      message: 'Conexión exitosa.',
+      cached: Boolean(parsed.cached),
+      serverTimeIso: String(parsed.serverTimeIso || ''),
+      data: parsed.data || null,
+    };
+  } catch (err) {
+    const rawErr = err && err.message ? err.message : String(err);
+    return {
+      ok: false,
+      code: 502,
+      error: 'NETWORK_ERROR',
+      message: redactUtiRestSecret_(rawErr, cleanKey).slice(0, 260),
+      data: null,
+    };
+  }
+}
+
+function testUtiRestConnection(draftPayload) {
+  const admin = requireAdminUser_();
+  const savedCfg = getUtiRestConfigInternal_();
+  const d = draftPayload && typeof draftPayload === 'object' ? draftPayload : {};
+  const targetUrl = String(d.baseUrl !== undefined ? d.baseUrl : savedCfg.baseUrl || '').trim();
+  const draftKey = (d.apiKey !== undefined && String(d.apiKey).trim() !== '') ? String(d.apiKey).trim() : '';
+  const storedKey = String(PropertiesService.getScriptProperties().getProperty(UTI_REST_SCRIPT_PROP_KEY_) || '').trim();
+  const effectiveKey = draftKey || storedKey;
+
+  const res = invokeUtiRestPost_(targetUrl, effectiveKey, 'health', { noCache: true });
+  const nowIso = new Date().toISOString();
+  const rawSummary = (res.ok && res.data && res.data.summary && typeof res.data.summary === 'object')
+    ? res.data.summary
+    : null;
+  let summary = rawSummary ? Object.assign({}, rawSummary) : null;
+
+  let statusMsg = res.message;
+  if (res.ok && summary) {
+    const serverTotal = Number(summary.totalBeds || 0);
+    const serverOcc = Number(summary.occupiedBeds || 0);
+    const serverWithVitals = Number(summary.bedsWithVitals || 0);
+
+    // Auditar camas reales para distinguir monitores CON señal vs camas marcadas ocupadas sin señal
+    const bedsRes = invokeUtiRestPost_(targetUrl, effectiveKey, 'beds', {
+      activeOnly: false,
+      occupiedOnly: false,
+      includeVitals: true,
+      includeClinical: false,
+      includeEcgWave: false,
+      includeNetwork: false,
+      noCache: true,
+    });
+    if (bedsRes && bedsRes.ok && bedsRes.data) {
+      const rawBeds = Array.isArray(bedsRes.data.beds)
+        ? bedsRes.data.beds
+        : (Array.isArray(bedsRes.data) ? bedsRes.data : []);
+      let activeSignalBeds = 0;
+      let flaggedOccupiedBeds = 0;
+      let staleOrOfflineOccupiedBeds = 0;
+      const bedDiagnostics = [];
+      for (let i = 0; i < rawBeds.length; i++) {
+        const b = rawBeds[i];
+        if (!b || typeof b !== 'object') continue;
+        const sig = evaluateMonitorSignal_(b, MINDRAY_ONLINE_MAX_AGE_MS_);
+        const isFlaggedOcc = b.occupied === true;
+        if (isFlaggedOcc) flaggedOccupiedBeds++;
+        if (sig.signalActive) {
+          activeSignalBeds++;
+        } else if (isFlaggedOcc || sig.hasRealVitals) {
+          staleOrOfflineOccupiedBeds++;
+        }
+        if (bedDiagnostics.length < 24) {
+          bedDiagnostics.push({
+            bed: String(b.bed || b.bedId || b.id || ('#' + (i + 1))).trim().slice(0, 24),
+            occupied: isFlaggedOcc,
+            isMonitorActive: sig.isMonitorActiveExplicit,
+            hasRealVitals: sig.hasRealVitals,
+            ageMinutes: sig.ageMinutes,
+            signalActive: sig.signalActive,
+            reason: sig.reason,
+          });
+        }
+      }
+      summary.totalBeds = rawBeds.length || serverTotal;
+      summary.serverOccupiedBeds = serverOcc;
+      summary.serverBedsWithVitals = serverWithVitals;
+      summary.flaggedOccupiedBeds = flaggedOccupiedBeds;
+      summary.activeSignalBeds = activeSignalBeds;
+      summary.staleOrOfflineOccupiedBeds = staleOrOfflineOccupiedBeds;
+      summary.occupiedBeds = activeSignalBeds;
+      summary.bedsWithVitals = activeSignalBeds;
+      summary.maxAgeMinutes = Math.round(MINDRAY_ONLINE_MAX_AGE_MS_ / 60000);
+      summary.mismatchWarning = serverOcc !== activeSignalBeds;
+      summary.bedDiagnostics = bedDiagnostics;
+
+      statusMsg = 'Conexión OK · ' + summary.totalBeds + ' camas · ' + activeSignalBeds + ' con señal activa';
+      if (serverOcc !== activeSignalBeds) {
+        statusMsg += ' (servidor reporta ' + serverOcc + ' ocupadas, ' + staleOrOfflineOccupiedBeds + ' sin señal/antiguas).';
+      } else {
+        statusMsg += ' (' + serverWithVitals + ' con signos en servidor).';
+      }
+    } else {
+      statusMsg = 'Conexión OK · ' + serverTotal + ' camas (' + serverOcc + ' ocupadas según servidor, ' + serverWithVitals + ' con signos).';
+    }
+  }
+  saveUtiRestStatusSilent_({
+    lastTestAt: nowIso,
+    lastTestStatus: res.ok ? 'ok' : 'error',
+    lastTestMessage: statusMsg,
+    lastTestSummary: summary,
+  });
+  logAudit_(
+    admin.email,
+    'UTI_REST_TEST',
+    targetUrl ? targetUrl.split('?')[0].slice(0, 90) : 'Central UTI Mindray REST',
+    (res.ok ? 'OK · ' : ('ERROR ' + res.code + ' (' + res.error + ') · ')) + statusMsg
+  );
+  invalidateCache_();
+  return {
+    ok: res.ok,
+    code: res.code,
+    error: res.error,
+    message: statusMsg,
+    summary: summary,
+    snapshot: getLiveSnapshotInternal_(admin),
+  };
+}
+
+function fetchUtiRestResource(resource, optionsObj) {
+  requireClinicalUser_('clinico');
+  const allowed = {
+    catalog: 1, health: 1, all: 1, beds: 1, bed: 1,
+    vitals: 1, clinical: 1, pending_adt: 1, config: 1,
+  };
+  const cleanRes = String(resource || '').trim().toLowerCase();
+  if (!allowed[cleanRes]) {
+    throw new Error('Recurso REST inválido: ' + cleanRes);
+  }
+  const cfg = getUtiRestConfigInternal_();
+  if (!cfg.enabled) {
+    throw new Error('El servicio REST Central UTI Mindray está desactivado en Configuración.');
+  }
+  const apiKey = String(PropertiesService.getScriptProperties().getProperty(UTI_REST_SCRIPT_PROP_KEY_) || '').trim();
+  const safeOpts = Object.assign({}, (optionsObj && typeof optionsObj === 'object') ? optionsObj : {}, {
+    includeNetwork: false,
+  });
+  const res = invokeUtiRestPost_(cfg.baseUrl, apiKey, cleanRes, safeOpts);
+  if (!res.ok) {
+    throw new Error('Error REST (' + res.code + ' ' + res.error + '): ' + res.message);
+  }
+  return res;
+}
+
+// ============================================================================
+// CONCILIACIÓN EFICIENTE DE MONITORES MINDRAY EN LÍNEA -> INGRESOS / CAMAS
+// ============================================================================
+
+const MINDRAY_ONLINE_MAX_AGE_MS_ = 10 * 60 * 1000;
+
+function ensurePatientBiometricColumns_() {
+  try {
+    const sheet = getOrRepairSheet_(TABS.PATIENTS);
+    if (!sheet || sheet.getLastRow() < 1) return;
+    const lastCol = Math.max(1, sheet.getLastColumn());
+    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+      return String(h || '').trim();
+    });
+    const required = ['weightKg', 'heightCm', 'broselowZone'];
+    const toAdd = required.filter(function (col) { return headers.indexOf(col) === -1; });
+    if (toAdd.length > 0) {
+      sheet.getRange(1, lastCol + 1, 1, toAdd.length).setValues([toAdd]);
+    }
+  } catch (e) {}
+}
+
+function normalizeMatchText_(raw) {
+  let s = String(raw || '').trim().toLowerCase();
+  try {
+    if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  } catch (e) {}
+  return s.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeMatchId_(raw) {
+  return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizeSexCode_(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return '';
+  if (s === 'F' || s === 'FEMALE' || s === 'FEMENINO' || s === 'MUJER' || s === 'W') return 'F';
+  if (s === 'M' || s === 'MALE' || s === 'MASCULINO' || s === 'HOMBRE' || s === 'H') return 'M';
+  return '';
+}
+
+function computeBroselowZone_(weightKg, heightCm, isPediatric) {
+  if (!isPediatric) return '';
+  const h = Number(heightCm || 0);
+  const w = Number(weightKg || 0);
+  const zones = [
+    { name: 'Gris', minH: 46, maxH: 59, minW: 3, maxW: 5.5 },
+    { name: 'Rosa', minH: 59, maxH: 66, minW: 5.5, maxW: 7.5 },
+    { name: 'Rojo', minH: 66, maxH: 74, minW: 7.5, maxW: 9.5 },
+    { name: 'Morado', minH: 74, maxH: 84, minW: 9.5, maxW: 11.5 },
+    { name: 'Amarillo', minH: 84, maxH: 97, minW: 11.5, maxW: 14.5 },
+    { name: 'Blanco', minH: 97, maxH: 110, minW: 14.5, maxW: 18.5 },
+    { name: 'Azul', minH: 110, maxH: 122, minW: 18.5, maxW: 23.5 },
+    { name: 'Naranja', minH: 122, maxH: 135, minW: 23.5, maxW: 29.5 },
+    { name: 'Verde', minH: 135, maxH: 146, minW: 29.5, maxW: 36.5 },
+  ];
+  if (h >= 46 && h <= 146) {
+    for (let i = 0; i < zones.length; i++) {
+      if (h >= zones[i].minH && h < zones[i].maxH) return zones[i].name;
+    }
+    return 'Verde';
+  }
+  if (w >= 2.5 && w <= 36.5) {
+    for (let j = 0; j < zones.length; j++) {
+      if (w >= zones[j].minW && w < zones[j].maxW) return zones[j].name;
+    }
+    return 'Verde';
+  }
+  return '';
+}
+
+function parseMonitorAgeFields_(info, clinical, ageCfg) {
+  let birthDate = String(info.birthDate || info.dob || clinical.birthDate || '').trim().slice(0, 10);
+  if (birthDate && !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) birthDate = '';
+
+  let age = info.ageYears !== undefined ? info.ageYears : (info.age !== undefined ? info.age : clinical.age);
+  const cleanNumOrEmpty = function (v) {
+    if (v === undefined || v === null || String(v).trim() === '') return '';
+    const n = Number(v);
+    return isNaN(n) ? '' : n;
+  };
+  let ageMonths = cleanNumOrEmpty(info.ageMonths !== undefined ? info.ageMonths : clinical.ageMonths);
+  let ageDays = cleanNumOrEmpty(info.ageDays !== undefined ? info.ageDays : clinical.ageDays);
+
+  if (typeof age === 'string') {
+    const rawStr = age.trim().toLowerCase();
+    if (!rawStr || rawStr === '--' || rawStr === '-' || rawStr === 'n/a' || rawStr === 'na' || rawStr === '?' || rawStr === 'null') {
+      age = '';
+    } else if (/^\d+(\.\d+)?$/.test(rawStr)) {
+      age = Math.floor(Number(rawStr));
+    } else {
+      const ym = rawStr.match(/(\d+)\s*(a|y|año|anos|years?)/);
+      const mm = rawStr.match(/(\d+)\s*(m|mes|meses|months?)/);
+      const dm = rawStr.match(/(\d+)\s*(d|dia|dias|days?)/);
+      if (ym || mm || dm) {
+        age = ym ? Number(ym[1]) : 0;
+        if (mm && ageMonths === '') ageMonths = Number(mm[1]);
+        if (dm && ageDays === '') ageDays = Number(dm[1]);
+      } else {
+        age = '';
+      }
+    }
+  } else if (typeof age === 'number' && !isNaN(age) && isFinite(age)) {
+    age = Math.max(0, Math.min(120, Math.floor(age)));
+  } else {
+    age = '';
+  }
+
+  // Algunos monitores envían 0 como marcador cuando no se cargó la edad ni fecha de nacimiento
+  if (!birthDate && age === 0 && ageMonths === '' && ageDays === '') {
+    age = '';
+  }
+
+  const hasAnyAge = Boolean(birthDate || age !== '' || ageMonths !== '' || ageDays !== '');
+  if (!hasAnyAge) {
+    return {
+      hasAge: false,
+      birthDate: '',
+      age: '',
+      ageMonths: '',
+      ageDays: '',
+      ageGroup: '',
+      isPediatric: false,
+    };
+  }
+
+  const cls = classifyPatientAgeServer_({
+    birthDate: birthDate,
+    age: age,
+    ageMonths: ageMonths,
+    ageDays: ageDays,
+    admittedAt: new Date().toISOString(),
+  }, ageCfg);
+
+  return {
+    hasAge: cls.hasAge !== false,
+    birthDate: birthDate,
+    age: cls.age,
+    ageMonths: cls.ageMonths,
+    ageDays: cls.ageDays,
+    ageGroup: cls.ageGroup,
+    isPediatric: Boolean(cls.isPediatric),
+  };
+}
+
+function extractNumericParam_(candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const v = candidates[i];
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(String(v).replace(',', '.').replace(/[^0-9.\-]/g, ''));
+    if (!isNaN(n) && n > 0) return Math.round(n * 10) / 10;
+  }
+  return '';
+}
+
+function parseMonitorTimestampMs_(raw) {
+  if (raw === null || raw === undefined || raw === '') return NaN;
+  if (typeof raw === 'number' && isFinite(raw)) {
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  const s = String(raw).trim();
+  if (!s) return NaN;
+  if (/^\d{10,13}$/.test(s)) {
+    const num = Number(s);
+    return s.length <= 10 ? num * 1000 : num;
+  }
+  const isoMs = Date.parse(s);
+  if (!isNaN(isoMs)) return isoMs;
+  const latam = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (latam) {
+    return new Date(
+      Number(latam[3]),
+      Number(latam[2]) - 1,
+      Number(latam[1]),
+      Number(latam[4] || 0),
+      Number(latam[5] || 0),
+      Number(latam[6] || 0)
+    ).getTime();
+  }
+  return NaN;
+}
+
+function hasRealVitalSignal_(params) {
+  if (!params || typeof params !== 'object') return false;
+  const keys = Object.keys(params);
+  for (let i = 0; i < keys.length; i++) {
+    const v = params[keys[i]];
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'number') {
+      if (isFinite(v) && v > 0) return true;
+      continue;
+    }
+    const sv = String(v).trim().toUpperCase();
+    if (!sv || sv === '--' || sv === '-' || sv === '---' || sv === 'N/A' || sv === 'NA' || sv === 'NULL' || sv === '?') {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function evaluateMonitorSignal_(item, maxAgeMs) {
+  const maxMs = (typeof maxAgeMs === 'number' && maxAgeMs > 0) ? maxAgeMs : MINDRAY_ONLINE_MAX_AGE_MS_;
+  const lastData = item && item.lastData && typeof item.lastData === 'object' ? item.lastData : {};
+  const params = lastData.params && typeof lastData.params === 'object' ? lastData.params : {};
+  const lastTs = String(item.lastTimestamp || lastData.timestamp || '').trim();
+  const tsMs = parseMonitorTimestampMs_(lastTs);
+  const ageMs = !isNaN(tsMs) ? Math.max(0, Date.now() - tsMs) : NaN;
+  const ageMinutes = !isNaN(ageMs) ? Math.round(ageMs / 60000) : null;
+  const isFresh = !isNaN(ageMs) && ageMs <= maxMs;
+
+  const isMonitorActiveExplicit = (typeof item.isMonitorActive === 'boolean')
+    ? item.isMonitorActive
+    : (typeof lastData.isMonitorActive === 'boolean' ? lastData.isMonitorActive : null);
+  const hasRealVitals = hasRealVitalSignal_(params);
+
+  let signalActive = false;
+  let reason = 'sin_senal';
+  if (isMonitorActiveExplicit === false) {
+    signalActive = false;
+    reason = 'monitor_inactivo';
+  } else if (isMonitorActiveExplicit === true) {
+    if (!isNaN(ageMs) && !isFresh) {
+      signalActive = false;
+      reason = 'dato_antiguo';
+    } else if (!hasRealVitals && item.hasVitals === false) {
+      signalActive = false;
+      reason = 'sin_signos';
+    } else {
+      signalActive = true;
+      reason = 'en_linea';
+    }
+  } else {
+    // Sin bandera isMonitorActive: exigir signos vitales reales Y marca de tiempo reciente
+    if (hasRealVitals && isFresh) {
+      signalActive = true;
+      reason = 'signos_recientes';
+    } else if (hasRealVitals && !isNaN(ageMs)) {
+      signalActive = false;
+      reason = 'dato_antiguo';
+    } else {
+      signalActive = false;
+      reason = 'sin_signos';
+    }
+  }
+
+  return {
+    signalActive: signalActive,
+    reason: reason,
+    isMonitorActiveExplicit: isMonitorActiveExplicit,
+    hasRealVitals: hasRealVitals,
+    lastTimestamp: lastTs,
+    ageMinutes: ageMinutes,
+    isFresh: isFresh,
+  };
+}
+
+function extractMonitorPatientRecord_(item, fallbackUnit, ageCfg) {
+  if (!item || typeof item !== 'object') return null;
+  const info = item.patientInfo && typeof item.patientInfo === 'object' ? item.patientInfo : {};
+  const lastData = item.lastData && typeof item.lastData === 'object' ? item.lastData : {};
+  const params = lastData.params && typeof lastData.params === 'object' ? lastData.params : {};
+  const clinical = item.clinicalSnapshot && typeof item.clinicalSnapshot === 'object' ? item.clinicalSnapshot : {};
+  const stats = clinical.stats && typeof clinical.stats === 'object' ? clinical.stats : {};
+
+  const rawBed = String(item.bed || item.bedId || item.id || info.bed || '').trim();
+  const bedKey = canonicalBedKeyMobile_(rawBed, fallbackUnit);
+  const sig = evaluateMonitorSignal_(item, MINDRAY_ONLINE_MAX_AGE_MS_);
+  // Considerar ocupada / en línea ÚNICAMENTE si el monitor está enviando señal activa y reciente
+  if (!sig.signalActive) return null;
+
+  const lastTs = sig.lastTimestamp;
+  const isMonitorActive = sig.signalActive;
+  const hasVitals = sig.hasRealVitals;
+  const fullName = String(info.name || info.fullName || clinical.patientName || lastData.patientName || '').trim().slice(0, 120);
+  const docId = String(info.mrn || info.documentId || info.id || clinical.mrn || lastData.mrn || '').trim().slice(0, 32);
+
+  const ageInfo = parseMonitorAgeFields_(info, clinical, ageCfg);
+  const weightKg = extractNumericParam_([
+    info.weightKg, info.weight, info.peso,
+    params.WT, params.WEIGHT, params.wt,
+    clinical.weightKg, clinical.weight, stats.weightKg,
+  ]);
+  const heightCm = extractNumericParam_([
+    info.heightCm, info.height, info.talla,
+    params.HT, params.HEIGHT, params.ht,
+    clinical.heightCm, clinical.height, stats.heightCm,
+  ]);
+  const sex = normalizeSexCode_(info.sex || info.gender || info.sexo || clinical.sex || clinical.gender);
+  const rawBroselow = String(info.broselow || info.broselowZone || info.broselowColor || clinical.broselow || clinical.broselowZone || '').trim().slice(0, 48);
+  const isPedEffective = ageInfo.isPediatric || Boolean(rawBroselow) || (heightCm !== '' && Number(heightCm) > 45 && Number(heightCm) < 146 && weightKg !== '' && Number(weightKg) < 37);
+  const broselowZone = rawBroselow || computeBroselowZone_(weightKg, heightCm, isPedEffective);
+  const diagnosis = String(clinical.diagnosis || info.diagnosis || '').trim().slice(0, 300);
+
+  return {
+    monitorBedRaw: rawBed,
+    bedKey: bedKey,
+    fullName: fullName,
+    documentId: docId,
+    birthDate: ageInfo.birthDate,
+    age: ageInfo.age,
+    ageMonths: ageInfo.ageMonths,
+    ageDays: ageInfo.ageDays,
+    ageGroup: isPedEffective ? (ageInfo.ageGroup || 'Pediátrico') : (ageInfo.ageGroup || ''),
+    isPediatric: isPedEffective,
+    hasAge: ageInfo.hasAge,
+    sex: sex,
+    weightKg: weightKg,
+    heightCm: heightCm,
+    broselowZone: broselowZone,
+    diagnosis: diagnosis,
+    mode: String(item.mode || lastData.modeTag || 'NORMAL').toUpperCase(),
+    isMonitorActive: isMonitorActive,
+    hasVitals: hasVitals,
+    lastTimestamp: lastTs,
+    vitalsSummary: {
+      HR: params.HR !== undefined ? params.HR : (params.hr !== undefined ? params.hr : null),
+      SPO2: params.SPO2 !== undefined ? params.SPO2 : (params.spo2 !== undefined ? params.spo2 : null),
+      RR: params.RR !== undefined ? params.RR : (params.rr !== undefined ? params.rr : null),
+      TEMP: params.TEMP !== undefined ? params.TEMP : (params.temp !== undefined ? params.temp : null),
+      NIBP: params.NIBP !== undefined ? params.NIBP : (params.nibp !== undefined ? params.nibp : null),
+    },
+  };
+}
+
+function compareMonitorAndPatient_(existingPat, monPat) {
+  const diffs = [];
+  const exName = normalizeMatchText_(existingPat.fullName);
+  const mnName = normalizeMatchText_(monPat.fullName);
+  const exId = normalizeMatchId_(existingPat.documentId || existingPat.historyNumber);
+  const mnId = normalizeMatchId_(monPat.documentId);
+
+  const idExact = Boolean(exId && mnId && exId === mnId);
+  const idConflict = Boolean(exId && mnId && exId !== mnId);
+
+  let nameSimilar = false;
+  if (exName && mnName) {
+    if (exName === mnName) {
+      nameSimilar = true;
+    } else {
+      const exTokens = exName.split(' ').filter(function (t) { return t.length >= 3; });
+      const mnTokens = mnName.split(' ').filter(function (t) { return t.length >= 3; });
+      if (exTokens.length && mnTokens.length) {
+        let shared = 0;
+        exTokens.forEach(function (t) { if (mnTokens.indexOf(t) !== -1) shared++; });
+        if (shared >= Math.min(2, Math.min(exTokens.length, mnTokens.length))) nameSimilar = true;
+      }
+    }
+  }
+
+  if (monPat.fullName && exName !== mnName) {
+    diffs.push({ field: 'Nombre', systemValue: existingPat.fullName || '—', monitorValue: monPat.fullName });
+  }
+  if (monPat.documentId && exId !== mnId) {
+    diffs.push({ field: 'ID / MRN', systemValue: existingPat.documentId || existingPat.historyNumber || '—', monitorValue: monPat.documentId });
+  }
+  if (monPat.hasAge && String(existingPat.age) !== String(monPat.age)) {
+    diffs.push({
+      field: 'Edad',
+      systemValue: (existingPat.age !== '' && existingPat.age != null ? String(existingPat.age) + ' a' : '—'),
+      monitorValue: String(monPat.age) + ' a' + (monPat.ageMonths ? (' ' + monPat.ageMonths + ' m') : ''),
+    });
+  }
+  if (monPat.sex && String(existingPat.sex || '').toUpperCase() !== monPat.sex) {
+    diffs.push({ field: 'Género', systemValue: existingPat.sex || '—', monitorValue: monPat.sex });
+  }
+  if (monPat.weightKg !== '' && Number(existingPat.weightKg || 0) !== Number(monPat.weightKg)) {
+    diffs.push({ field: 'Peso (kg)', systemValue: existingPat.weightKg !== '' && existingPat.weightKg != null ? String(existingPat.weightKg) : '—', monitorValue: String(monPat.weightKg) });
+  }
+  if (monPat.heightCm !== '' && Number(existingPat.heightCm || 0) !== Number(monPat.heightCm)) {
+    diffs.push({ field: 'Talla (cm)', systemValue: existingPat.heightCm !== '' && existingPat.heightCm != null ? String(existingPat.heightCm) : '—', monitorValue: String(monPat.heightCm) });
+  }
+  if (monPat.broselowZone && String(existingPat.broselowZone || '').toLowerCase() !== monPat.broselowZone.toLowerCase()) {
+    diffs.push({ field: 'Broselow', systemValue: existingPat.broselowZone || '—', monitorValue: monPat.broselowZone });
+  }
+
+  let matchType = 'different_patient';
+  if (idConflict) {
+    matchType = 'different_patient';
+  } else if ((idExact || nameSimilar) && diffs.length === 0) {
+    matchType = 'exact_match';
+  } else if (idExact || nameSimilar) {
+    matchType = 'minor_edit';
+  } else if (!monPat.fullName && !monPat.documentId) {
+    matchType = 'unknown_identity';
+  }
+
+  return { matchType: matchType, idExact: idExact, nameSimilar: nameSimilar, diffs: diffs };
+}
+
+function findMatchingActivePatientInOtherBed_(activePatients, targetBedKey, monPat) {
+  const mnId = normalizeMatchId_(monPat.documentId);
+  const mnName = normalizeMatchText_(monPat.fullName);
+  if (!mnId && !mnName) return null;
+  for (let i = 0; i < activePatients.length; i++) {
+    const p = activePatients[i];
+    if (canonicalBedKeyMobile_(p.bedId, '') === targetBedKey) continue;
+    const pId = normalizeMatchId_(p.documentId || p.historyNumber);
+    const pName = normalizeMatchText_(p.fullName);
+    if (mnId && pId && mnId === pId) return p;
+    if (mnName && pName && mnName === pName) return p;
+  }
+  return null;
+}
+
+function admitMonitorPatientInternal_(user, bedCode, monPat, auditAction, auditNote) {
+  ensurePatientBiometricColumns_();
+  const ageCfg = getAgeConfig_();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const patId = 'pat_' + nowMs + '_' + Math.floor(Math.random() * 1000);
+  const cls = monPat.hasAge
+    ? classifyPatientAgeServer_({
+        birthDate: monPat.birthDate || '',
+        age: monPat.age,
+        ageMonths: monPat.ageMonths !== undefined ? monPat.ageMonths : '',
+        ageDays: monPat.ageDays !== undefined ? monPat.ageDays : '',
+        ageGroup: monPat.ageGroup || '',
+        admittedAt: now,
+      }, ageCfg)
+    : {
+        hasAge: false,
+        birthDate: '',
+        age: '',
+        ageMonths: '',
+        ageDays: '',
+        isPreterm: false,
+        gestationalWeeks: '',
+        isPediatric: false,
+        ageGroup: '',
+      };
+  const hasRealAge = Boolean(monPat.hasAge && cls.hasAge !== false);
+  const effectivePed = Boolean(monPat.isPediatric || cls.isPediatric);
+  // Si el monitor no envía edad, omitir completamente la clasificación etaria (no asumir Neonato ni Adulto)
+  const effectiveGroup = hasRealAge ? cls.ageGroup : '';
+  const broselow = monPat.broselowZone || computeBroselowZone_(monPat.weightKg, monPat.heightCm, effectivePed);
+  const fullName = String(monPat.fullName || ('Paciente Monitor ' + bedCode)).trim().slice(0, 120);
+  const docId = String(monPat.documentId || '').trim().slice(0, 32);
+  const diag = String(monPat.diagnosis || 'Ingreso sincronizado desde Central Mindray').trim().slice(0, 300);
+
+  const patObj = {
+    id: patId,
+    bedId: bedCode,
+    fullName: fullName,
+    documentId: docId,
+    historyNumber: docId || patId,
+    birthDate: hasRealAge ? (monPat.birthDate || cls.birthDate || '') : '',
+    age: hasRealAge ? cls.age : '',
+    ageMonths: hasRealAge ? cls.ageMonths : '',
+    ageDays: hasRealAge ? cls.ageDays : '',
+    isPreterm: hasRealAge ? (cls.isPreterm || false) : '',
+    gestationalWeeks: hasRealAge ? (cls.gestationalWeeks || '') : '',
+    ageGroup: effectiveGroup,
+    ageGroupManual: false,
+    sex: monPat.sex === 'F' ? 'F' : (monPat.sex === 'M' ? 'M' : 'M'),
+    bloodType: 'O+',
+    admissionDiagnosis: diag,
+    diagnosisCategory: inferDiagnosisCategory_(diag),
+    severity: monPat.mode === 'INESTABLE' ? 'Crítico' : 'Vigilancia',
+    careLevel: monPat.mode === 'INESTABLE' ? 'Cuidados Intensivos' : 'Cuidados Intermedios',
+    apacheScore: '',
+    sofaScore: '',
+    sapsIIScore: '',
+    prismIIIScore: '',
+    ventilated: false,
+    vasoactives: false,
+    isolation: false,
+    isolationType: '',
+    originUnit: 'Central Mindray (REST)',
+    allergies: 'Por verificar',
+    informedConsent: false,
+    authorizedCompanion: '',
+    companionPhone: '',
+    attendingDoctor: user.displayName || 'Por asignar',
+    treatingDoctorsJson: '[]',
+    status: 'active',
+    admittedAt: now,
+    dischargeDestination: '',
+    dischargedAt: '',
+    referralEntity: '',
+    dischargeOutcome: '',
+    deathCause: '',
+    weightKg: monPat.weightKg !== '' ? monPat.weightKg : '',
+    heightCm: monPat.heightCm !== '' ? monPat.heightCm : '',
+    broselowZone: broselow || '',
+  };
+
+  appendObjectByHeaders_(TABS.PATIENTS, patObj, PATIENTS_HEADERS_);
+  updateRowByKey_(TABS.BEDS, 'code', bedCode, {
+    status: 'occupied',
+    patientId: patId,
+    patientName: fullName,
+    severity: patObj.severity,
+    updatedAt: now,
+  });
+  logAudit_(user.email, auditAction || 'MINDRAY_AUTO_ADMIT', bedCode + ' · ' + fullName, auditNote || 'Ingreso sincronizado desde REST Mindray');
+  return patObj;
+}
+
+const MINDRAY_AUTO_SYNC_COOLDOWN_SEC_ = 120;
+const MINDRAY_AUTO_SYNC_CACHE_KEY_ = 'hce_mindray_autosync_ts_v1';
+
+function scanMindrayMonitorsAndReconcile(options) {
+  const user = requireClinicalUser_('ocupacion');
+  const opts = options && typeof options === 'object' ? options : {};
+  const isAutoOnLoad = opts.isAutoOnLoad === true;
+  const autoApply = opts.autoApplyAvailable !== false;
+
+  const restCfg = getUtiRestConfigInternal_();
+  if (!restCfg.enabled || !restCfg.baseUrl) {
+    if (isAutoOnLoad) {
+      return { ok: false, skippedUnconfigured: true, onlineCount: 0, autoAdmitted: [], autoUpdated: [], syncedOk: [], conflicts: [], noSignalOccupied: [], unmapped: [] };
+    }
+    throw new Error('Configura y activa el Servicio REST Central UTI Mindray en Administración > Configuración.');
+  }
+  const apiKey = String(PropertiesService.getScriptProperties().getProperty(UTI_REST_SCRIPT_PROP_KEY_) || '').trim();
+  if (!apiKey) {
+    if (isAutoOnLoad) {
+      return { ok: false, skippedUnconfigured: true, onlineCount: 0, autoAdmitted: [], autoUpdated: [], syncedOk: [], conflicts: [], noSignalOccupied: [], unmapped: [] };
+    }
+    throw new Error('Falta la clave secreta UTI_REST_API_KEY en Administración > Configuración.');
+  }
+
+  // Control de enfriamiento en auto-sincronización al abrir la página para evitar saturar el REST remoto
+  const scriptCache = CacheService.getScriptCache();
+  if (isAutoOnLoad) {
+    try {
+      const lastAutoTs = scriptCache.get(MINDRAY_AUTO_SYNC_CACHE_KEY_);
+      if (lastAutoTs && (Date.now() - Number(lastAutoTs)) < MINDRAY_AUTO_SYNC_COOLDOWN_SEC_ * 1000) {
+        return {
+          ok: true,
+          skippedCooldown: true,
+          cooldownSec: MINDRAY_AUTO_SYNC_COOLDOWN_SEC_,
+          onlineCount: 0,
+          autoAdmitted: [],
+          autoUpdated: [],
+          syncedOk: [],
+          conflicts: [],
+          noSignalOccupied: [],
+          unmapped: [],
+          snapshot: getLiveSnapshotInternal_(user),
+        };
+      }
+      scriptCache.put(MINDRAY_AUTO_SYNC_CACHE_KEY_, String(Date.now()), MINDRAY_AUTO_SYNC_COOLDOWN_SEC_);
+    } catch (e) {}
+  }
+
+  // Una sola consulta eficiente por lote (respeta TTL de caché de 5 s salvo noCache)
+  const restRes = invokeUtiRestPost_(restCfg.baseUrl, apiKey, 'beds', {
+    activeOnly: false,
+    occupiedOnly: false,
+    includeVitals: true,
+    includeClinical: true,
+    includeEcgWave: false,
+    includeNetwork: false,
+    noCache: opts.noCache === true,
+  });
+  if (!restRes.ok) {
+    throw new Error('Error consultando REST Mindray (' + restRes.code + ' ' + restRes.error + '): ' + restRes.message);
+  }
+
+  const rawBeds = (restRes.data && Array.isArray(restRes.data.beds))
+    ? restRes.data.beds
+    : (Array.isArray(restRes.data) ? restRes.data : []);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    ensurePatientBiometricColumns_();
+    const ageCfg = getAgeConfig_();
+    const branding = getBrandingConfig_();
+    const unitCode = inferUnitCodeFromAreaName_(branding && branding.areaName);
+    const localBeds = readTabObjects_(TABS.BEDS) || [];
+    const allPatients = readTabObjects_(TABS.PATIENTS) || [];
+    const activePatients = allPatients.filter(function (p) {
+      const st = String(p.status || '').trim().toLowerCase();
+      return st === 'active' || st === 'activo';
+    });
+
+    const localBedByKey = {};
+    localBeds.forEach(function (b) {
+      const k = canonicalBedKeyMobile_(b.code || b.bedNumber || b.id, unitCode);
+      if (k) localBedByKey[k] = b;
+    });
+    const activePatById = {};
+    const activePatByBedKey = {};
+    activePatients.forEach(function (p) {
+      activePatById[String(p.id)] = p;
+      const bk = canonicalBedKeyMobile_(p.bedId, unitCode);
+      if (bk && !activePatByBedKey[bk]) activePatByBedKey[bk] = p;
+    });
+
+    const autoAdmitted = [];
+    const autoUpdated = [];
+    const syncedOk = [];
+    const conflicts = [];
+    const noSignalOccupied = [];
+    const unmapped = [];
+    const matchedLocalBedKeys = {};
+    let onlineCount = 0;
+    let mutated = false;
+
+    for (let i = 0; i < rawBeds.length; i++) {
+      const monPat = extractMonitorPatientRecord_(rawBeds[i], unitCode, ageCfg);
+      if (!monPat) continue;
+      onlineCount++;
+
+      const localBed = monPat.bedKey ? localBedByKey[monPat.bedKey] : null;
+      if (!localBed) {
+        unmapped.push({ monitorPatient: monPat, reason: 'No existe una cama equivalente en el portal.' });
+        continue;
+      }
+      matchedLocalBedKeys[monPat.bedKey] = true;
+
+      const bedCode = String(localBed.code || localBed.id);
+      const bedStatus = String(localBed.status || 'available').toLowerCase();
+      const otherBedPat = findMatchingActivePatientInOtherBed_(activePatients, monPat.bedKey, monPat);
+
+      if (bedStatus === 'available') {
+        if (otherBedPat) {
+          conflicts.push({
+            id: 'cf_' + bedCode + '_transfer',
+            kind: 'BED_TRANSFER_CONFLICT',
+            targetBedCode: bedCode,
+            targetBedStatus: bedStatus,
+            fromBedCode: otherBedPat.bedId,
+            monitorPatient: monPat,
+            currentPatient: null,
+            otherBedPatient: {
+              id: otherBedPat.id,
+              bedId: otherBedPat.bedId,
+              fullName: otherBedPat.fullName,
+              documentId: otherBedPat.documentId || otherBedPat.historyNumber,
+              age: otherBedPat.age,
+              sex: otherBedPat.sex,
+              weightKg: otherBedPat.weightKg || '',
+              heightCm: otherBedPat.heightCm || '',
+              broselowZone: otherBedPat.broselowZone || '',
+            },
+            diffs: compareMonitorAndPatient_(otherBedPat, monPat).diffs,
+          });
+        } else if (autoApply) {
+          const admitted = admitMonitorPatientInternal_(
+            user, bedCode, monPat, 'MINDRAY_AUTO_ADMIT',
+            'Ingreso automático desde monitor en línea (' + (monPat.broselowZone ? ('Broselow ' + monPat.broselowZone) : 'adulto/sin Broselow') + ')'
+          );
+          activePatients.push(admitted);
+          activePatById[admitted.id] = admitted;
+          activePatByBedKey[monPat.bedKey] = admitted;
+          autoAdmitted.push({ bedCode: bedCode, patientName: admitted.fullName, broselowZone: admitted.broselowZone });
+          mutated = true;
+        } else {
+          conflicts.push({
+            id: 'cf_' + bedCode + '_avail',
+            kind: 'READY_TO_ADMIT',
+            targetBedCode: bedCode,
+            targetBedStatus: bedStatus,
+            monitorPatient: monPat,
+            currentPatient: null,
+            diffs: [],
+          });
+        }
+        continue;
+      }
+
+      if (bedStatus === 'cleaning') {
+        conflicts.push({
+          id: 'cf_' + bedCode + '_cleaning',
+          kind: 'BED_CLEANING_CONFLICT',
+          targetBedCode: bedCode,
+          targetBedStatus: bedStatus,
+          fromBedCode: otherBedPat ? otherBedPat.bedId : '',
+          monitorPatient: monPat,
+          currentPatient: null,
+          otherBedPatient: otherBedPat ? { id: otherBedPat.id, bedId: otherBedPat.bedId, fullName: otherBedPat.fullName, documentId: otherBedPat.documentId || otherBedPat.historyNumber } : null,
+          diffs: [],
+        });
+        continue;
+      }
+
+      // Cama marcada como ocupada
+      const curPat = (localBed.patientId && activePatById[String(localBed.patientId)]) || activePatByBedKey[monPat.bedKey] || null;
+      if (!curPat) {
+        conflicts.push({
+          id: 'cf_' + bedCode + '_occ_empty',
+          kind: 'BED_OCCUPIED_NO_RECORD',
+          targetBedCode: bedCode,
+          targetBedStatus: bedStatus,
+          monitorPatient: monPat,
+          currentPatient: null,
+          diffs: [],
+        });
+        continue;
+      }
+
+      const cmp = compareMonitorAndPatient_(curPat, monPat);
+      if (cmp.matchType === 'exact_match' && cmp.diffs.length === 0) {
+        syncedOk.push({ bedCode: bedCode, patientName: curPat.fullName });
+        continue;
+      }
+
+      // Enriquecimiento silencioso si el paciente coincide exactamente por ID/nombre y solo faltaban campos biométricos
+      const onlyMissingFill = (cmp.idExact || cmp.nameSimilar) && cmp.diffs.every(function (d) { return d.systemValue === '—'; });
+      if (onlyMissingFill && !otherBedPat) {
+        const patch = {};
+        if (monPat.weightKg !== '' && (curPat.weightKg === '' || curPat.weightKg == null)) patch.weightKg = monPat.weightKg;
+        if (monPat.heightCm !== '' && (curPat.heightCm === '' || curPat.heightCm == null)) patch.heightCm = monPat.heightCm;
+        if (monPat.broselowZone && !curPat.broselowZone) patch.broselowZone = monPat.broselowZone;
+        if (!curPat.documentId && monPat.documentId) patch.documentId = monPat.documentId;
+        if (Object.keys(patch).length > 0) {
+          updateRowByKey_(TABS.PATIENTS, 'id', String(curPat.id), patch);
+          mutated = true;
+          autoUpdated.push({ bedCode: bedCode, patientName: curPat.fullName, fields: Object.keys(patch) });
+          continue;
+        }
+      }
+
+      conflicts.push({
+        id: 'cf_' + bedCode + '_' + cmp.matchType,
+        kind: cmp.matchType === 'minor_edit' ? 'PATIENT_EDIT_DISPARITY' : 'OCCUPIED_PATIENT_MISMATCH',
+        matchType: cmp.matchType,
+        targetBedCode: bedCode,
+        targetBedStatus: bedStatus,
+        fromBedCode: otherBedPat ? otherBedPat.bedId : '',
+        monitorPatient: monPat,
+        currentPatient: {
+          id: curPat.id,
+          bedId: curPat.bedId,
+          fullName: curPat.fullName,
+          documentId: curPat.documentId || curPat.historyNumber,
+          age: curPat.age,
+          ageMonths: curPat.ageMonths || '',
+          sex: curPat.sex,
+          weightKg: curPat.weightKg !== undefined ? curPat.weightKg : '',
+          heightCm: curPat.heightCm !== undefined ? curPat.heightCm : '',
+          broselowZone: curPat.broselowZone || '',
+          ageGroup: curPat.ageGroup || '',
+        },
+        otherBedPatient: otherBedPat ? {
+          id: otherBedPat.id,
+          bedId: otherBedPat.bedId,
+          fullName: otherBedPat.fullName,
+          documentId: otherBedPat.documentId || otherBedPat.historyNumber,
+        } : null,
+        diffs: cmp.diffs,
+      });
+    }
+
+    // Pacientes ingresados localmente cuya cama NO reportó señal de monitor:
+    // NUNCA se dan de alta automáticamente (posible baño, quirófano, procedimiento externo o deambulación).
+    localBeds.forEach(function (lb) {
+      const st = String(lb.status || '').toLowerCase();
+      if (st !== 'occupied') return;
+      const k = canonicalBedKeyMobile_(lb.code || lb.bedNumber || lb.id, unitCode);
+      if (k && matchedLocalBedKeys[k]) return;
+      const curPat = (lb.patientId && activePatById[String(lb.patientId)]) || (k ? activePatByBedKey[k] : null);
+      noSignalOccupied.push({
+        bedCode: String(lb.code || lb.id),
+        patientName: String((curPat && curPat.fullName) || lb.patientName || 'Paciente ingresado'),
+        reason: 'Sin señal temporal de monitor (posible baño, quirófano, procedimiento o deambulación). Se mantiene ingresado.',
+      });
+    });
+
+    if (mutated) {
+      invalidateCache_();
+    }
+
+    return {
+      ok: true,
+      scannedAt: new Date().toISOString(),
+      cached: Boolean(restRes.cached),
+      isAutoOnLoad: isAutoOnLoad,
+      onlineCount: onlineCount,
+      autoAdmitted: autoAdmitted,
+      autoUpdated: autoUpdated,
+      syncedOk: syncedOk,
+      conflicts: conflicts,
+      noSignalOccupied: noSignalOccupied,
+      unmapped: unmapped,
+      snapshot: getLiveSnapshotInternal_(user),
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function resolveMindrayAdmissionDecision(decision) {
+  const user = requireClinicalUser_('ocupacion');
+  assertCanManagePatients_(user);
+  const d = decision && typeof decision === 'object' ? decision : {};
+  const action = String(d.action || '').trim();
+  const targetBedCode = String(d.targetBedCode || '').trim().slice(0, 16);
+  const monPat = d.monitorPatient && typeof d.monitorPatient === 'object' ? d.monitorPatient : null;
+  if (!targetBedCode || !monPat) {
+    throw new Error('Faltan datos de la cama o del paciente del monitor.');
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    ensurePatientBiometricColumns_();
+    const now = new Date().toISOString();
+    const ageCfg = getAgeConfig_();
+    const targetBedKey = canonicalBedKeyMobile_(targetBedCode, '');
+    const allPatients = readTabObjects_(TABS.PATIENTS) || [];
+    let message = '';
+
+    if (action === 'admit_override') {
+      // Cerrar cualquier fila activa previa en la cama (ocupada por error)
+      allPatients.forEach(function (ep) {
+        const st = String(ep.status || '').toLowerCase();
+        if ((st === 'active' || st === 'activo') && canonicalBedKeyMobile_(ep.bedId, '') === targetBedKey && ep.id) {
+          updateRowByKey_(TABS.PATIENTS, 'id', String(ep.id), {
+            status: 'discharged',
+            dischargedAt: now,
+            dischargeDestination: 'Reemplazado (cama ocupada/limpieza por error)',
+          });
+        }
+      });
+      const admitted = admitMonitorPatientInternal_(
+        user, targetBedCode, monPat, 'MINDRAY_OVERRIDE_ADMIT',
+        'Ingreso autorizado manualmente tras revisión de estado de cama'
+      );
+      message = 'Paciente ' + admitted.fullName + ' ingresado en ' + targetBedCode + '.';
+    } else if (action === 'update_patient') {
+      const curId = String(d.currentPatientId || '').trim();
+      if (!curId) throw new Error('No se encontró el paciente actual a actualizar.');
+      const cls = monPat.hasAge
+        ? classifyPatientAgeServer_({
+            birthDate: monPat.birthDate || '',
+            age: monPat.age,
+            ageMonths: monPat.ageMonths !== undefined ? monPat.ageMonths : '',
+            ageDays: monPat.ageDays !== undefined ? monPat.ageDays : '',
+            ageGroup: monPat.ageGroup || '',
+            admittedAt: now,
+          }, ageCfg)
+        : null;
+      const effectivePed = Boolean(monPat.isPediatric || (cls && cls.isPediatric));
+      const patch = {};
+      if (monPat.fullName) patch.fullName = String(monPat.fullName).slice(0, 120);
+      if (monPat.documentId) patch.documentId = String(monPat.documentId).slice(0, 32);
+      if (cls && cls.hasAge !== false) {
+        patch.age = cls.age;
+        patch.ageMonths = cls.ageMonths;
+        patch.ageDays = cls.ageDays;
+        patch.ageGroup = cls.ageGroup;
+      }
+      if (monPat.sex) patch.sex = monPat.sex === 'F' ? 'F' : 'M';
+      if (monPat.weightKg !== '' && monPat.weightKg != null) patch.weightKg = monPat.weightKg;
+      if (monPat.heightCm !== '' && monPat.heightCm != null) patch.heightCm = monPat.heightCm;
+      const bro = monPat.broselowZone || computeBroselowZone_(monPat.weightKg, monPat.heightCm, effectivePed);
+      if (bro) patch.broselowZone = bro;
+
+      updateRowByKey_(TABS.PATIENTS, 'id', curId, patch);
+      if (patch.fullName) {
+        updateRowByKey_(TABS.BEDS, 'code', targetBedCode, { patientName: patch.fullName, updatedAt: now });
+      }
+      logAudit_(user.email, 'MINDRAY_UPDATE_PATIENT', targetBedCode + ' · ' + (patch.fullName || curId), 'Datos actualizados desde monitor REST: ' + Object.keys(patch).join(', '));
+      message = 'Datos del paciente actualizados en ' + targetBedCode + '.';
+    } else if (action === 'discharge_and_admit') {
+      const curId = String(d.currentPatientId || '').trim();
+      const validDest = ['Hospitalización', 'Hogar', 'Otra Institución', 'Egreso no notificado'];
+      const rawDest = String(d.dischargeDestination || 'Egreso no notificado').trim();
+      const dest = validDest.indexOf(rawDest) !== -1 ? rawDest : 'Egreso no notificado';
+      if (curId) {
+        updateRowByKey_(TABS.PATIENTS, 'id', curId, {
+          status: dest === 'Otra Institución' ? 'transferred' : 'discharged',
+          dischargeDestination: dest,
+          dischargedAt: now,
+          dischargeOutcome: 'Vivo',
+        });
+      }
+      allPatients.forEach(function (ep) {
+        const st = String(ep.status || '').toLowerCase();
+        if ((st === 'active' || st === 'activo') && String(ep.id) !== curId && canonicalBedKeyMobile_(ep.bedId, '') === targetBedKey && ep.id) {
+          updateRowByKey_(TABS.PATIENTS, 'id', String(ep.id), {
+            status: 'discharged',
+            dischargeDestination: dest,
+            dischargedAt: now,
+            dischargeOutcome: 'Vivo',
+          });
+        }
+      });
+      const admitted = admitMonitorPatientInternal_(
+        user, targetBedCode, monPat, 'MINDRAY_DISCHARGE_AND_ADMIT',
+        'Egreso previo (' + dest + ') + nuevo ingreso desde monitor REST'
+      );
+      message = 'Egreso registrado (' + dest + ') y ' + admitted.fullName + ' ingresado en ' + targetBedCode + '.';
+    } else if (action === 'transfer_bed') {
+      const fromBedCode = String(d.fromBedCode || '').trim().slice(0, 16);
+      const fromBedKey = canonicalBedKeyMobile_(fromBedCode, '');
+      const prevStatus = String(d.previousBedStatus || 'cleaning').toLowerCase() === 'available' ? 'available' : 'cleaning';
+      if (!fromBedCode) throw new Error('Indica la cama de origen para realizar el cambio de cama.');
+      const movingPat = allPatients.find(function (p) {
+        const st = String(p.status || '').toLowerCase();
+        return (st === 'active' || st === 'activo') && canonicalBedKeyMobile_(p.bedId, '') === fromBedKey;
+      });
+      if (!movingPat) throw new Error('No se encontró un paciente activo en la cama de origen ' + fromBedCode + '.');
+
+      // Si la cama destino tenía otro paciente distinto, egresarlo como no notificado
+      const curTargetId = String(d.currentPatientId || '').trim();
+      if (curTargetId && curTargetId !== String(movingPat.id)) {
+        updateRowByKey_(TABS.PATIENTS, 'id', curTargetId, {
+          status: 'discharged',
+          dischargeDestination: String(d.dischargeDestination || 'Egreso no notificado'),
+          dischargedAt: now,
+          dischargeOutcome: 'Vivo',
+        });
+      }
+
+      const patch = { bedId: targetBedCode };
+      if (monPat.weightKg !== '' && monPat.weightKg != null) patch.weightKg = monPat.weightKg;
+      if (monPat.heightCm !== '' && monPat.heightCm != null) patch.heightCm = monPat.heightCm;
+      if (monPat.broselowZone) patch.broselowZone = monPat.broselowZone;
+      updateRowByKey_(TABS.PATIENTS, 'id', String(movingPat.id), patch);
+
+      updateRowByKey_(TABS.BEDS, 'code', fromBedCode, {
+        status: prevStatus,
+        patientId: '',
+        patientName: '',
+        severity: 'Disponible',
+        ventilated: false,
+        attendingDoctor: '',
+        updatedAt: now,
+      });
+      updateRowByKey_(TABS.BEDS, 'code', targetBedCode, {
+        status: 'occupied',
+        patientId: movingPat.id,
+        patientName: movingPat.fullName,
+        severity: movingPat.severity || 'Vigilancia',
+        ventilated: Boolean(movingPat.ventilated),
+        isolation: Boolean(movingPat.isolation),
+        attendingDoctor: movingPat.attendingDoctor || '',
+        updatedAt: now,
+      });
+      logAudit_(user.email, 'MINDRAY_TRANSFER_BED', fromBedCode + ' → ' + targetBedCode, 'Cambio de cama confirmado para ' + movingPat.fullName + ' (' + fromBedCode + ' -> ' + prevStatus + ')');
+      message = movingPat.fullName + ' movido de ' + fromBedCode + ' a ' + targetBedCode + '.';
+    } else {
+      throw new Error('Acción de conciliación no válida: ' + action);
+    }
+
+    invalidateCache_();
+    return {
+      ok: true,
+      message: message,
+      snapshot: getLiveSnapshotInternal_(user),
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ============================================================================
+// CONTROL DE EDICIÓN POR IP DE EQUIPO AUTORIZADO Y PERSONAL DE GUARDIA HOY
+// ============================================================================
+
+const EDIT_ACCESS_CONFIG_KEY_ = 'EDIT_ACCESS_CONFIG_JSON';
+const EDIT_ACCESS_CACHE_KEY_ = 'hce_edit_access_cfg_v1';
+
+function normalizeIpEntry_(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  // IPv4 exacto o CIDR IPv4 (ej. 190.200.10.5 o 190.200.10.0/24)
+  const v4 = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
+  if (v4) {
+    const octs = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
+    if (octs.some(function (o) { return isNaN(o) || o < 0 || o > 255; })) return null;
+    if (v4[5] !== undefined) {
+      const mask = Number(v4[5]);
+      if (isNaN(mask) || mask < 0 || mask > 32) return null;
+      return octs.join('.') + '/' + mask;
+    }
+    return octs.join('.');
+  }
+  // IPv6 básico exacto (sin espacios ni caracteres extraños)
+  if (/^[0-9a-fA-F:]{2,45}$/.test(s) && s.indexOf(':') !== -1) {
+    return s.toLowerCase();
+  }
+  return null;
+}
+
+function ipv4ToInt_(ipStr) {
+  const p = String(ipStr || '').split('.');
+  if (p.length !== 4) return null;
+  const o = p.map(Number);
+  if (o.some(function (x) { return isNaN(x) || x < 0 || x > 255; })) return null;
+  return (((o[0] << 24) >>> 0) + ((o[1] << 16) >>> 0) + ((o[2] << 8) >>> 0) + (o[3] >>> 0)) >>> 0;
+}
+
+function ipMatchesAllowlist_(candidateIp, allowlist) {
+  const cleanIp = normalizeIpEntry_(candidateIp);
+  if (!cleanIp || cleanIp.indexOf('/') !== -1) return false;
+  const list = Array.isArray(allowlist) ? allowlist : [];
+  const candV4 = cleanIp.indexOf(':') === -1 ? ipv4ToInt_(cleanIp) : null;
+
+  for (let i = 0; i < list.length; i++) {
+    const entry = normalizeIpEntry_(list[i]);
+    if (!entry) continue;
+    if (entry === cleanIp) return true;
+    if (candV4 !== null && entry.indexOf('/') !== -1) {
+      const parts = entry.split('/');
+      const netInt = ipv4ToInt_(parts[0]);
+      const bits = Number(parts[1]);
+      if (netInt === null || isNaN(bits) || bits < 0 || bits > 32) continue;
+      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+      if (((candV4 & mask) >>> 0) === ((netInt & mask) >>> 0)) return true;
+    }
+  }
+  return false;
+}
+
+function getEditAccessConfigInternal_() {
+  const sc = CacheService.getScriptCache();
+  try {
+    const cached = sc.get(EDIT_ACCESS_CACHE_KEY_);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  let cfg = {
+    enabled: false,
+    allowedIps: [],
+    allowOnDutyToday: true,
+    allowAdminsAlways: true,
+    enforcementMode: 'ui_and_duty',
+  };
+  try {
+    const cfgMap = readConfigMap_();
+    if (cfgMap[EDIT_ACCESS_CONFIG_KEY_]) {
+      const parsed = JSON.parse(String(cfgMap[EDIT_ACCESS_CONFIG_KEY_]));
+      if (parsed && typeof parsed === 'object') {
+        const cleanIps = Array.isArray(parsed.allowedIps)
+          ? parsed.allowedIps.map(normalizeIpEntry_).filter(Boolean).slice(0, 100)
+          : [];
+        cfg = {
+          enabled: Boolean(parsed.enabled),
+          allowedIps: cleanIps,
+          allowOnDutyToday: parsed.allowOnDutyToday !== false,
+          allowAdminsAlways: parsed.allowAdminsAlways !== false,
+          enforcementMode: parsed.enforcementMode === 'strict_duty_or_admin' ? 'strict_duty_or_admin' : 'ui_and_duty',
+        };
+      }
+    }
+  } catch (e) {}
+
+  try { sc.put(EDIT_ACCESS_CACHE_KEY_, JSON.stringify(cfg), 60); } catch (e) {}
+  return cfg;
+}
+
+function getEditAccessConfigForClient_() {
+  const cfg = getEditAccessConfigInternal_();
+  return {
+    enabled: Boolean(cfg.enabled),
+    allowedIps: (cfg.allowedIps || []).slice(),
+    allowOnDutyToday: Boolean(cfg.allowOnDutyToday),
+    allowAdminsAlways: Boolean(cfg.allowAdminsAlways),
+    enforcementMode: cfg.enforcementMode,
+  };
+}
+
+function isUserOnDutyToday_(user, dutyListOpt) {
+  if (!user) return false;
+  const userEmail = extractCleanEmail_(user.email || '');
+  const userNormName = String(user.displayName || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(dr|dra|med|lic|lcda|lcdo)\.?\s+/g, '')
+    .trim();
+  const list = Array.isArray(dutyListOpt)
+    ? dutyListOpt
+    : (function () { try { return buildTodayDutyStaffList_(null, null) || []; } catch (e) { return []; } })();
+
+  for (let i = 0; i < list.length; i++) {
+    const d = list[i];
+    if (!d || !d.isOnDutyToday) continue;
+    const dEmail = extractCleanEmail_(d.email || '');
+    if (userEmail && dEmail && emailsEquivalent_(userEmail, dEmail)) return true;
+    if (!dEmail && userNormName && d.name) {
+      const dName = String(d.name)
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\b(dr|dra|med|lic|lcda|lcdo)\.?\s+/g, '')
+        .trim();
+      if (dName && (dName === userNormName || dName.indexOf(userNormName) !== -1 || userNormName.indexOf(dName) !== -1)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function evaluateEditAccess_(user, dutyListOpt) {
+  const cfg = getEditAccessConfigInternal_();
+  const isAdmin = Boolean(user && (user.isBootstrapAdmin || user.role === 'admin' || userCanAccessSection_(user, 'admin')));
+  const onDuty = isUserOnDutyToday_(user, dutyListOpt);
+
+  if (!cfg.enabled) {
+    return {
+      restricted: false,
+      isAdmin: isAdmin,
+      isOnDutyToday: onDuty,
+      hasIpAllowlist: (cfg.allowedIps || []).length > 0,
+      enforcementMode: cfg.enforcementMode,
+      canModifyServer: true,
+      needsIpCheck: false,
+      matchedBy: 'policy_disabled',
+      reason: 'Edición habilitada para usuarios con permiso de sección.',
+    };
+  }
+  if (cfg.allowAdminsAlways && isAdmin) {
+    return {
+      restricted: true,
+      isAdmin: true,
+      isOnDutyToday: onDuty,
+      hasIpAllowlist: (cfg.allowedIps || []).length > 0,
+      enforcementMode: cfg.enforcementMode,
+      canModifyServer: true,
+      needsIpCheck: false,
+      matchedBy: 'admin',
+      reason: 'Acceso de edición autorizado (Administrador).',
+    };
+  }
+  if (cfg.allowOnDutyToday && onDuty) {
+    return {
+      restricted: true,
+      isAdmin: isAdmin,
+      isOnDutyToday: true,
+      hasIpAllowlist: (cfg.allowedIps || []).length > 0,
+      enforcementMode: cfg.enforcementMode,
+      canModifyServer: true,
+      needsIpCheck: false,
+      matchedBy: 'on_duty',
+      reason: 'Acceso de edición autorizado desde cualquier dispositivo (Guardia fija de hoy).',
+    };
+  }
+  const hasIps = (cfg.allowedIps || []).length > 0;
+  return {
+    restricted: true,
+    isAdmin: isAdmin,
+    isOnDutyToday: false,
+    hasIpAllowlist: hasIps,
+    enforcementMode: cfg.enforcementMode,
+    canModifyServer: false,
+    needsIpCheck: hasIps && cfg.enforcementMode !== 'strict_duty_or_admin',
+    matchedBy: 'none',
+    reason: hasIps
+      ? 'Modo solo lectura: no figuras de guardia hoy. Solo se habilita edición desde una IP autorizada.'
+      : 'Modo solo lectura: modificaciones reservadas al personal fijo de guardia hoy o administradores.',
+  };
+}
+
+function assertCanModifyRecords_(user) {
+  const cfg = getEditAccessConfigInternal_();
+  if (!cfg.enabled) return;
+  const ev = evaluateEditAccess_(user, null);
+  if (ev.canModifyServer) return;
+  if (cfg.enforcementMode === 'strict_duty_or_admin') {
+    throw new Error('Modo solo lectura en servidor: solo el personal fijo de guardia hoy o administradores pueden guardar modificaciones.');
+  }
+}
+
+function isAdminOrOnDutyToday_(user, dutyListOpt) {
+  const isAdmin = Boolean(user && (user.isBootstrapAdmin || user.role === 'admin' || userCanAccessSection_(user, 'admin')));
+  if (isAdmin) return true;
+  return isUserOnDutyToday_(user, dutyListOpt);
+}
+
+function assertCanManagePatients_(user) {
+  if (!isAdminOrOnDutyToday_(user, null)) {
+    throw new Error('Acceso restringido: solo administradores y personal de guardia hoy pueden registrar ingresos, egresos o eliminar pacientes.');
+  }
+}
+
+function updateEditAccessConfig(payload) {
+  const admin = requireAdminUser_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const p = payload && typeof payload === 'object' ? payload : {};
+    const rawIps = Array.isArray(p.allowedIps)
+      ? p.allowedIps
+      : String(p.allowedIpsText || '').split(/[\n,;]+/);
+    const cleanIps = [];
+    const invalidIps = [];
+    rawIps.forEach(function (entry) {
+      const t = String(entry || '').trim();
+      if (!t) return;
+      const norm = normalizeIpEntry_(t);
+      if (norm) {
+        if (cleanIps.indexOf(norm) === -1 && cleanIps.length < 100) cleanIps.push(norm);
+      } else {
+        invalidIps.push(t);
+      }
+    });
+    if (invalidIps.length > 0) {
+      throw new Error('IP o rango CIDR inválido: ' + invalidIps.slice(0, 3).join(', '));
+    }
+
+    const nextCfg = {
+      enabled: Boolean(p.enabled),
+      allowedIps: cleanIps,
+      allowOnDutyToday: p.allowOnDutyToday !== false,
+      allowAdminsAlways: p.allowAdminsAlways !== false,
+      enforcementMode: p.enforcementMode === 'strict_duty_or_admin' ? 'strict_duty_or_admin' : 'ui_and_duty',
+    };
+    upsertConfigKey_(EDIT_ACCESS_CONFIG_KEY_, JSON.stringify(nextCfg));
+    try { CacheService.getScriptCache().remove(EDIT_ACCESS_CACHE_KEY_); } catch (e) {}
+    logAudit_(
+      admin.email,
+      'EDIT_ACCESS_CONFIG',
+      nextCfg.enabled ? 'RESTRINGIDO' : 'LIBRE',
+      'IPs autorizadas: ' + cleanIps.length + ' · Guardia hoy: ' + (nextCfg.allowOnDutyToday ? 'Sí' : 'No') + ' · Modo: ' + nextCfg.enforcementMode
+    );
+    invalidateCache_();
+    return getLiveSnapshotInternal_(admin);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function checkEditAccessFromIp(clientIp) {
+  const user = resolveCurrentUser_();
+  const ev = evaluateEditAccess_(user, null);
+  if (ev.canModifyServer) {
+    return {
+      allowed: true,
+      ipMatched: false,
+      matchedBy: ev.matchedBy,
+      isOnDutyToday: ev.isOnDutyToday,
+      reason: ev.reason,
+    };
+  }
+  const cfg = getEditAccessConfigInternal_();
+  const cleanIp = normalizeIpEntry_(clientIp);
+  const ipOk = Boolean(cleanIp && ipMatchesAllowlist_(cleanIp, cfg.allowedIps));
+  if (ipOk && cfg.enforcementMode !== 'strict_duty_or_admin') {
+    return {
+      allowed: true,
+      ipMatched: true,
+      matchedBy: 'ip_allowlist',
+      isOnDutyToday: false,
+      reason: 'Equipo autorizado por IP (' + cleanIp + ').',
+    };
+  }
+  return {
+    allowed: false,
+    ipMatched: false,
+    matchedBy: 'none',
+    isOnDutyToday: false,
+    reason: ev.reason,
+  };
+}
+

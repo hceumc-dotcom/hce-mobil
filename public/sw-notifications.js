@@ -2,9 +2,10 @@ self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var data = event.notification.data || {};
   var action = event.action || '';
+  var kind = data.kind || 'auth';
   var targetUrl = data.openUrl || '/?launcher=1';
 
-  // If user tapped an explicit action button inside the phone popup notification
+  // If user tapped an explicit action button inside an auth reactivation system popup
   if ((action === 'approve' || action === 'deny') && data.challengeId) {
     event.waitUntil(
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
@@ -24,13 +25,19 @@ self.addEventListener('notificationclick', function (event) {
     return;
   }
 
-  // Default tap: focus existing app window or open launcher directly
+  // Default tap: focus existing app window and route to the right section
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
       for (var i = 0; i < clientList.length; i++) {
         var c = clientList[i];
         if (c.url && typeof c.focus === 'function') {
-          c.postMessage({ type: 'HCE_OPEN_APPROVALS', challengeId: data.challengeId || '' });
+          if (kind === 'message') {
+            c.postMessage({ type: 'HCE_OPEN_MESSAGES', channelId: data.channelId || 'general' });
+          } else if (kind === 'patient') {
+            c.postMessage({ type: 'HCE_OPEN_HOME', patientId: data.patientId || '' });
+          } else {
+            c.postMessage({ type: 'HCE_OPEN_APPROVALS', challengeId: data.challengeId || '' });
+          }
           return c.focus();
         }
       }

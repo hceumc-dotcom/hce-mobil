@@ -63,20 +63,12 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff2}'],
           navigateFallback: `${basePath}index.html`,
           navigateFallbackDenylist: [/^\/api\//, /^\/verify-session/],
-          runtimeCaching: [
-            {
-              urlPattern: /^\/api\/launcher\/summary/,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'hce-launcher-summary',
-                expiration: { maxEntries: 12, maxAgeSeconds: 300 },
-                networkTimeoutSeconds: 4,
-              },
-            },
-          ],
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

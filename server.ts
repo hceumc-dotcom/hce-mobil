@@ -8,6 +8,12 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import {
+  UtiMindrayApiError,
+  createUtiMindrayClientFromEnv,
+  type UtiClinicalSection,
+  type UtiMode,
+} from './server/utiMindrayClient.ts';
 
 dotenv.config();
 
@@ -210,6 +216,16 @@ const PREVIEW_SHIM = `<script>
       telemetryScriptId: '',
       telemetrySheetId: '',
       authorizedEmails: ['hceumc@gmail.com', 'uti-jefatura@hce.com.ve', 'uti-medicos@hce.com.ve', 'uti-enfermeria@hce.com.ve', 'avargas@hce.com.ve', 'mflores@hce.com.ve']
+    },
+    utiRestConfig: {
+      enabled: false,
+      baseUrl: '',
+      cacheTtlSec: 5,
+      hasApiKey: false,
+      lastTestAt: '',
+      lastTestStatus: 'idle',
+      lastTestMessage: 'Sin pruebas de conexión ejecutadas aún.',
+      lastTestSummary: null
     },
     postgresConfig: {
       enabled: false,
@@ -822,15 +838,8 @@ const PREVIEW_SHIM = `<script>
   }
 
   function snapshot() {
-    var telemetry = {
-      'UTI-01': { hr: jitter(96, 2, 50, 160), sbp: jitter(112, 3, 70, 180), dbp: jitter(68, 2, 40, 110), map: 83, spo2: jitter(96, 1, 86, 100), rr: 18, temp: 37.2 },
-      'UTI-02': { hr: jitter(118, 3, 50, 160), sbp: jitter(88, 3, 70, 180), dbp: jitter(52, 2, 40, 110), map: 64, spo2: jitter(91, 1, 86, 100), rr: 24, temp: 38.4 },
-      'UTI-03': { hr: jitter(88, 2, 50, 160), sbp: jitter(108, 2, 70, 180), dbp: jitter(66, 2, 40, 110), map: 80, spo2: 98, rr: 20, temp: 36.7 },
-      'UTI-04': { hr: jitter(108, 2, 50, 160), sbp: jitter(94, 2, 70, 180), dbp: jitter(58, 2, 40, 110), map: 70, spo2: 93, rr: 22, temp: 37.9 },
-      'UTI-05': { hr: jitter(136, 3, 50, 160), sbp: jitter(74, 2, 50, 160), dbp: jitter(46, 2, 35, 100), map: 55, spo2: 97, rr: 42, temp: 36.9 },
-      'UTI-07': { hr: jitter(124, 3, 50, 160), sbp: jitter(84, 3, 70, 180), dbp: jitter(49, 2, 40, 110), map: 61, spo2: jitter(89, 1, 84, 100), rr: 26, temp: 38.8 },
-      'UTI-08': { hr: jitter(78, 2, 50, 160), sbp: jitter(132, 2, 70, 180), dbp: jitter(78, 2, 40, 110), map: 96, spo2: 99, rr: 15, temp: 36.6 }
-    };
+    // Telemetría de muestra eliminada: solo se muestra telemetría real desde el Visor/REST Mindray.
+    var telemetry = {};
     var enrichedPatients = db.patients.map(function (p) {
       var cls = classifyAgePreview(p, db.ageConfig);
       return Object.assign({}, p, {
@@ -891,6 +900,8 @@ const PREVIEW_SHIM = `<script>
       calendarConfig: db.calendarConfig,
       calendarRoles: db.calendarRoles,
       currentUser: currentUserObj(),
+      isOnDutyToday: true,
+      canManagePatients: true,
       databaseInfo: {
         spreadsheetId: 'preview-sheet-hce-uti',
         spreadsheetName: 'HCE_UTI_Base_Datos (Vista Previa)',
@@ -913,6 +924,7 @@ const PREVIEW_SHIM = `<script>
       auditLogs: db.auditLogs,
       accessLogs: db.accessLogs,
       postgresConfig: db.postgresConfig,
+      utiRestConfig: db.utiRestConfig,
       portalExecUrl: '',
       mobileVerifyConfig: db.mobileVerifyConfig || { enableGmailVerify: true, enableGoogleChatVerify: false, hasGoogleChatWebhook: false, googleChatWebhookMasked: '', launcherAppUrl: '', mobileBridgeUrl: '', smsConfigured: false },
       matrixOriginInfo: {
@@ -2055,6 +2067,276 @@ const PREVIEW_SHIM = `<script>
         }
         onOk && onOk(snapOut);
       },
+      updateUtiRestConfig: function (payload) {
+        var p = payload && typeof payload === 'object' ? payload : {};
+        var rawUrl = String(p.baseUrl || '').trim();
+        if (rawUrl && !/^https:\/\/(script\.google\.com|script\.googleusercontent\.com)(\/[^\s"'<>#]*)?$/i.test(rawUrl)) {
+          onErr && onErr(new Error('La URL debe usar HTTPS y apuntar a script.google.com (terminada en /exec).'));
+          return;
+        }
+        if (p.enabled && !rawUrl) {
+          onErr && onErr(new Error('Ingresa la URL HTTPS del servicio REST antes de activar la integración.'));
+          return;
+        }
+        var nextHasKey = p.clearApiKey === true
+          ? false
+          : (Boolean(db.utiRestConfig.hasApiKey) || Boolean(p.apiKey && String(p.apiKey).trim()));
+        db.utiRestConfig = Object.assign({}, db.utiRestConfig, {
+          enabled: Boolean(p.enabled),
+          baseUrl: rawUrl,
+          cacheTtlSec: Math.max(1, Math.min(60, Math.round(Number(p.cacheTtlSec) || 5))),
+          hasApiKey: nextHasKey
+        });
+        recordPreviewAuditAndAccess(
+          'hceumc@gmail.com',
+          'UTI_REST_CONFIG',
+          rawUrl ? rawUrl.split('?')[0].slice(0, 90) : 'Central UTI Mindray REST',
+          (db.utiRestConfig.enabled ? 'ACTIVADO' : 'DESACTIVADO') + ' · TTL ' + db.utiRestConfig.cacheTtlSec + 's (Vista Previa)',
+          'Config_Params'
+        );
+        onOk && onOk(snapshot());
+      },
+      testUtiRestConnection: function (draftPayload) {
+        var d = draftPayload && typeof draftPayload === 'object' ? draftPayload : {};
+        var rawUrl = String(d.baseUrl !== undefined ? d.baseUrl : db.utiRestConfig.baseUrl || '').trim();
+        if (!/^https:\/\/(script\.google\.com|script\.googleusercontent\.com)(\/[^\s"'<>#]*)?$/i.test(rawUrl)) {
+          onOk && onOk({
+            ok: false,
+            code: 400,
+            error: 'INVALID_ENDPOINT_URL',
+            message: 'La URL debe usar HTTPS y apuntar a script.google.com (terminada en /exec).',
+            snapshot: snapshot()
+          });
+          return;
+        }
+        var hasKey = Boolean(db.utiRestConfig.hasApiKey) || Boolean(d.apiKey && String(d.apiKey).trim());
+        var nowIso = new Date().toISOString();
+        if (!hasKey) {
+          db.utiRestConfig.lastTestAt = nowIso;
+          db.utiRestConfig.lastTestStatus = 'error';
+          db.utiRestConfig.lastTestMessage = 'Falta la clave secreta UTI_REST_API_KEY.';
+          onOk && onOk({
+            ok: false,
+            code: 503,
+            error: 'REST_API_KEY_NOT_CONFIGURED',
+            message: db.utiRestConfig.lastTestMessage,
+            snapshot: snapshot()
+          });
+          return;
+        }
+        var summary = {
+          totalBeds: 12,
+          occupiedBeds: 3,
+          serverOccupiedBeds: 11,
+          serverBedsWithVitals: 11,
+          flaggedOccupiedBeds: 11,
+          activeSignalBeds: 3,
+          staleOrOfflineOccupiedBeds: 8,
+          maxAgeMinutes: 10,
+          mismatchWarning: true,
+          bedDiagnostics: [
+            { bed: 'CAMA-01', occupied: true, isMonitorActive: true, hasRealVitals: true, ageMinutes: 0, signalActive: true, reason: 'en_linea' },
+            { bed: 'CAMA-02', occupied: true, isMonitorActive: true, hasRealVitals: true, ageMinutes: 1, signalActive: true, reason: 'en_linea' },
+            { bed: 'CAMA-03', occupied: true, isMonitorActive: true, hasRealVitals: true, ageMinutes: 0, signalActive: true, reason: 'en_linea' },
+            { bed: 'CAMA-04', occupied: true, isMonitorActive: false, hasRealVitals: true, ageMinutes: 420, signalActive: false, reason: 'monitor_inactivo' },
+            { bed: 'CAMA-05', occupied: true, isMonitorActive: false, hasRealVitals: false, ageMinutes: 1380, signalActive: false, reason: 'monitor_inactivo' }
+          ]
+        };
+        db.utiRestConfig.lastTestAt = nowIso;
+        db.utiRestConfig.lastTestStatus = 'ok';
+        db.utiRestConfig.lastTestSummary = summary;
+        db.utiRestConfig.lastTestMessage = 'Conexión OK · 12 camas · 3 con señal activa (servidor reporta 11 ocupadas, 8 sin señal/antiguas · Vista Previa).';
+        onOk && onOk({
+          ok: true,
+          code: 200,
+          message: db.utiRestConfig.lastTestMessage,
+          summary: summary,
+          snapshot: snapshot()
+        });
+      },
+      scanMindrayMonitorsAndReconcile: function () {
+        var nowIso = new Date().toISOString();
+        var availBed = db.beds.find(function (b) { return b.code === 'UTI-06' && b.status === 'available'; });
+        var autoAdmitted = [];
+        if (availBed) {
+          var npId = 'pat_mr_' + Date.now();
+          var np = {
+            id: npId, bedId: 'UTI-06', fullName: 'Elena Sofía Vargas', documentId: 'V-18.221.409', historyNumber: 'V-18.221.409',
+            age: 52, ageMonths: '', ageDays: '', ageGroup: 'Adulto', sex: 'F', weightKg: 64, heightCm: 162, broselowZone: '',
+            admissionDiagnosis: 'Ingreso sincronizado desde Central Mindray', severity: 'Vigilancia', careLevel: 'Cuidados Intermedios',
+            attendingDoctor: 'Jefatura Medicina Crítica HCE', status: 'active', admittedAt: nowIso
+          };
+          db.patients.push(np);
+          availBed.status = 'occupied';
+          availBed.patientId = npId;
+          availBed.patientName = np.fullName;
+          availBed.severity = 'Vigilancia';
+          autoAdmitted.push({ bedCode: 'UTI-06', patientName: np.fullName, broselowZone: '' });
+        }
+        var patPed = db.patients.find(function (p) { return p.bedId === 'UTI-03' && p.status === 'active'; });
+        var patUti4 = db.patients.find(function (p) { return p.bedId === 'UTI-04' && p.status === 'active'; });
+        var conflicts = [];
+        if (db.beds.some(function (b) { return b.code === 'UTI-09' && b.status === 'cleaning'; })) {
+          conflicts.push({
+            id: 'cf_UTI-09_cleaning',
+            kind: 'BED_CLEANING_CONFLICT',
+            targetBedCode: 'UTI-09',
+            targetBedStatus: 'cleaning',
+            monitorPatient: {
+              monitorBedRaw: 'CAMA-09', fullName: 'José Ramón Castillo', documentId: 'V-14.902.118',
+              hasAge: true, age: 48, ageMonths: '', sex: 'M', weightKg: 78, heightCm: 174, broselowZone: '',
+              mode: 'NORMAL', vitalsSummary: { HR: 82, SPO2: 97, RR: 16, TEMP: 36.7 }
+            },
+            currentPatient: null,
+            diffs: []
+          });
+        }
+        if (patPed) {
+          conflicts.push({
+            id: 'cf_UTI-03_edit',
+            kind: 'PATIENT_EDIT_DISPARITY',
+            targetBedCode: 'UTI-03',
+            targetBedStatus: 'occupied',
+            monitorPatient: {
+              monitorBedRaw: 'CAMA-03', fullName: patPed.fullName, documentId: patPed.documentId,
+              hasAge: true, age: 8, ageMonths: 4, sex: 'M', weightKg: 26, heightCm: 128, broselowZone: 'Naranja',
+              isPediatric: true, mode: 'NORMAL', vitalsSummary: { HR: 104, SPO2: 96, RR: 22, TEMP: 37.1 }
+            },
+            currentPatient: {
+              id: patPed.id, bedId: 'UTI-03', fullName: patPed.fullName, documentId: patPed.documentId,
+              age: patPed.age, sex: patPed.sex, weightKg: patPed.weightKg || '', heightCm: patPed.heightCm || '', broselowZone: patPed.broselowZone || ''
+            },
+            diffs: [
+              { field: 'Peso (kg)', systemValue: '—', monitorValue: '26' },
+              { field: 'Talla (cm)', systemValue: '—', monitorValue: '128' },
+              { field: 'Broselow', systemValue: '—', monitorValue: 'Naranja' }
+            ]
+          });
+        }
+        if (patUti4) {
+          conflicts.push({
+            id: 'cf_UTI-04_mismatch',
+            kind: 'OCCUPIED_PATIENT_MISMATCH',
+            targetBedCode: 'UTI-04',
+            targetBedStatus: 'occupied',
+            monitorPatient: {
+              monitorBedRaw: 'CAMA-04', fullName: 'Rafael Antonio Méndez', documentId: 'V-20.511.339',
+              hasAge: true, age: 39, ageMonths: '', sex: 'M', weightKg: 81, heightCm: 176, broselowZone: '',
+              mode: 'INESTABLE', vitalsSummary: { HR: 124, SPO2: 90, RR: 28, TEMP: 38.6 }
+            },
+            currentPatient: {
+              id: patUti4.id, bedId: 'UTI-04', fullName: patUti4.fullName, documentId: patUti4.documentId,
+              age: patUti4.age, sex: patUti4.sex, weightKg: patUti4.weightKg || '', heightCm: patUti4.heightCm || '', broselowZone: patUti4.broselowZone || ''
+            },
+            diffs: [
+              { field: 'Nombre', systemValue: patUti4.fullName, monitorValue: 'Rafael Antonio Méndez' },
+              { field: 'ID / MRN', systemValue: patUti4.documentId, monitorValue: 'V-20.511.339' }
+            ]
+          });
+        }
+        var noSignalOccupied = [];
+        db.beds.forEach(function (b) {
+          if (b.status === 'occupied' && ['UTI-03', 'UTI-04'].indexOf(b.code) === -1) {
+            noSignalOccupied.push({
+              bedCode: b.code,
+              patientName: b.patientName || 'Paciente ingresado',
+              reason: 'Sin señal temporal de monitor (posible baño, quirófano, procedimiento o deambulación). Se mantiene ingresado.'
+            });
+          }
+        });
+        onOk && onOk({
+          ok: true,
+          scannedAt: nowIso,
+          cached: false,
+          onlineCount: 4,
+          autoAdmitted: autoAdmitted,
+          autoUpdated: [],
+          syncedOk: [],
+          conflicts: conflicts,
+          noSignalOccupied: noSignalOccupied,
+          unmapped: [],
+          snapshot: snapshot()
+        });
+      },
+      resolveMindrayAdmissionDecision: function (d) {
+        var nowIso = new Date().toISOString();
+        var mp = d.monitorPatient || {};
+        var tb = db.beds.find(function (b) { return b.code === d.targetBedCode; });
+        var msg = 'Decisión aplicada (Vista Previa).';
+        if (d.action === 'admit_override' && tb) {
+          var npId = 'pat_ov_' + Date.now();
+          db.patients.push({
+            id: npId, bedId: d.targetBedCode, fullName: mp.fullName || 'Paciente', documentId: mp.documentId || '',
+            historyNumber: mp.documentId || npId, age: mp.age || '', sex: mp.sex || 'M',
+            weightKg: mp.weightKg || '', heightCm: mp.heightCm || '', broselowZone: mp.broselowZone || '',
+            ageGroup: mp.hasAge ? (mp.isPediatric ? 'Pediátrico' : 'Adulto') : '', status: 'active', admittedAt: nowIso
+          });
+          tb.status = 'occupied'; tb.patientId = npId; tb.patientName = mp.fullName; tb.severity = mp.mode === 'INESTABLE' ? 'Crítico' : 'Vigilancia';
+          msg = (mp.fullName || 'Paciente') + ' ingresado en ' + d.targetBedCode + '.';
+        } else if (d.action === 'update_patient') {
+          var cp = db.patients.find(function (p) { return p.id === d.currentPatientId; });
+          if (cp) {
+            if (mp.fullName) cp.fullName = mp.fullName;
+            if (mp.weightKg !== '') cp.weightKg = mp.weightKg;
+            if (mp.heightCm !== '') cp.heightCm = mp.heightCm;
+            if (mp.broselowZone) cp.broselowZone = mp.broselowZone;
+            if (tb) tb.patientName = cp.fullName;
+          }
+          msg = 'Datos del paciente actualizados en ' + d.targetBedCode + '.';
+        } else if (d.action === 'discharge_and_admit' && tb) {
+          var oldP = db.patients.find(function (p) { return p.id === d.currentPatientId; });
+          if (oldP) { oldP.status = 'discharged'; oldP.dischargeDestination = d.dischargeDestination || 'Egreso no notificado'; oldP.dischargedAt = nowIso; }
+          var np2 = 'pat_da_' + Date.now();
+          db.patients.push({
+            id: np2, bedId: d.targetBedCode, fullName: mp.fullName || 'Paciente', documentId: mp.documentId || '',
+            historyNumber: mp.documentId || np2, age: mp.age || '', sex: mp.sex || 'M',
+            weightKg: mp.weightKg || '', heightCm: mp.heightCm || '', broselowZone: mp.broselowZone || '',
+            ageGroup: mp.hasAge ? (mp.isPediatric ? 'Pediátrico' : 'Adulto') : '', status: 'active', admittedAt: nowIso
+          });
+          tb.status = 'occupied'; tb.patientId = np2; tb.patientName = mp.fullName; tb.severity = mp.mode === 'INESTABLE' ? 'Crítico' : 'Vigilancia';
+          msg = 'Egreso registrado y ' + (mp.fullName || 'paciente') + ' ingresado en ' + d.targetBedCode + '.';
+        } else if (d.action === 'transfer_bed' && tb && d.fromBedCode) {
+          var fb = db.beds.find(function (b) { return b.code === d.fromBedCode; });
+          var mov = db.patients.find(function (p) { return p.bedId === d.fromBedCode && p.status === 'active'; });
+          if (fb && mov) {
+            var oldT = db.patients.find(function (p) { return p.id === d.currentPatientId && p.id !== mov.id; });
+            if (oldT) { oldT.status = 'discharged'; oldT.dischargeDestination = d.dischargeDestination || 'Egreso no notificado'; oldT.dischargedAt = nowIso; }
+            mov.bedId = d.targetBedCode;
+            fb.status = d.previousBedStatus === 'available' ? 'available' : 'cleaning';
+            fb.patientId = ''; fb.patientName = '';
+            tb.status = 'occupied'; tb.patientId = mov.id; tb.patientName = mov.fullName;
+            msg = mov.fullName + ' movido de ' + d.fromBedCode + ' a ' + d.targetBedCode + '.';
+          }
+        }
+        onOk && onOk({ ok: true, message: msg, snapshot: snapshot() });
+      },
+      updateEditAccessConfig: function (payload) {
+        var p = payload && typeof payload === 'object' ? payload : {};
+        var ips = String(p.allowedIpsText || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+        db.editAccessConfig = {
+          enabled: Boolean(p.enabled),
+          allowedIps: ips,
+          allowOnDutyToday: p.allowOnDutyToday !== false,
+          allowAdminsAlways: p.allowAdminsAlways !== false,
+          enforcementMode: p.enforcementMode === 'strict_duty_or_admin' ? 'strict_duty_or_admin' : 'ui_and_duty'
+        };
+        onOk && onOk(snapshot());
+      },
+      checkEditAccessFromIp: function (clientIp) {
+        var cfg = db.editAccessConfig || { enabled: false, allowedIps: [] };
+        if (!cfg.enabled) {
+          onOk && onOk({ allowed: true, ipMatched: false, matchedBy: 'policy_disabled', isOnDutyToday: true, reason: 'Edición habilitada.' });
+          return;
+        }
+        var ok = (cfg.allowedIps || []).indexOf(String(clientIp || '').trim()) !== -1;
+        onOk && onOk({
+          allowed: ok,
+          ipMatched: ok,
+          matchedBy: ok ? 'ip_allowlist' : 'none',
+          isOnDutyToday: false,
+          reason: ok ? 'Equipo autorizado por IP.' : 'Modo solo lectura: no figuras de guardia hoy ni tu IP está autorizada.'
+        });
+      },
       testPostgresBackupConnection: function (draftPayload) {
         var d = draftPayload && typeof draftPayload === 'object' ? draftPayload : db.postgresConfig;
         if (!d || !String(d.bridgeUrl || '').trim()) {
@@ -2468,6 +2750,12 @@ async function startServer() {
     }
     res.send(entry.raw);
   }
+
+  app.get('/api/edit-access/my-ip', (req, res) => {
+    const rawIp = String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '').trim();
+    const isLoopback = !rawIp || rawIp === '127.0.0.1' || rawIp === '::1';
+    res.json({ ok: true, ip: rawIp, isLoopback });
+  });
 
   app.get('/api/gas/files', (req, res) => {
     try {
@@ -3330,7 +3618,9 @@ async function startServer() {
         body: m.body,
         priority: m.priority,
         createdAt: m.createdAt,
-        isRead: email ? m.readBy.includes(email) : m.readBy.length > 0,
+        isRead: email
+          ? (Boolean(m.senderEmail && m.senderEmail.toLowerCase() === email) || m.readBy.includes(email))
+          : m.readBy.length > 0,
         messageType: m.messageType || 'text',
         audioUrl: m.audioUrl || '',
         durationSec: m.durationSec || 0,
@@ -3361,12 +3651,19 @@ async function startServer() {
     const unreadMessages = unitMessages.filter((m) => !m.isRead).length;
     const activeAlertsCount = unitAlerts.filter((a) => a.status === 'active').length;
 
+    const defaultTelUrl = 'https://script.google.com/macros/s/AKfycbyuvcwYRFo-cV9dqm6VlBkuUo-HO2171qfEJnNOoMTXgKrrythJwz6jRVRNDNPq1Zo5/exec';
+    const refreshDuty = String(req.query.refreshDuty || '') === '1';
+    const dutyRefreshedAt = new Date().toISOString();
+
     res.json({
       ok: true,
       authorized: true,
       unit,
       unitName: 'Unidad de Terapia Intensiva',
       centerName: 'Hospital de Clínicas del Este',
+      telemetryUrl: defaultTelUrl,
+      dutyRefreshedAt,
+      dutyRefreshed: refreshDuty,
       mode,
       email,
       resolvedEmail,
@@ -3389,16 +3686,22 @@ async function startServer() {
           p.doctorEmails.some((e) => e.toLowerCase() === d.email.toLowerCase()) ||
           p.doctorNames.some((n) => n.toLowerCase().includes(d.name.toLowerCase()))
         );
+        const careLevelVal = p.severity === 'Crítico'
+          ? 'Cuidados Intensivos'
+          : (p.ventilated ? 'Cuidados Intensivos' : 'Cuidados Intermedios');
+        const telBedUrl = `${defaultTelUrl}?mode=visor_por_cama&bed=${encodeURIComponent(p.bedCode)}`;
         return {
           id: p.id,
           bedCode: p.bedCode,
           fullName: p.fullName,
           initials: p.initials,
           severity: p.severity,
+          careLevel: careLevelVal,
           ventilated: p.ventilated,
           attendingDoctor: p.doctorNames[0] || '',
           doctorPhone: docMatch?.phone || '',
           companionPhone: '',
+          telemetryBedUrl: telBedUrl,
         };
       }),
       serverTime: new Date().toISOString(),
@@ -3416,34 +3719,39 @@ async function startServer() {
     res.json({ ok: true, status });
   });
 
-  app.post('/api/launcher/messages/ack', express.json({ limit: '4kb' }), (req, res) => {
+  app.post('/api/launcher/messages/ack', express.json({ limit: '16kb' }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const type = String(body.type || 'message');
     const id = String(body.id || '').trim();
+    const rawIds: string[] = Array.isArray(body.ids)
+      ? body.ids.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : (id ? [id] : []);
     const email = String(body.email || '').trim().toLowerCase() || 'usuario';
-    if (!id) {
+    if (!rawIds.length) {
       res.status(400).json({ ok: false, error: 'Identificador requerido.' });
       return;
     }
     if (type === 'alert') {
-      const alert = launcherAlerts.find((a) => a.id === id);
+      const alert = launcherAlerts.find((a) => a.id === rawIds[0]);
       if (!alert) {
         res.status(404).json({ ok: false, error: 'Alerta no encontrada.' });
         return;
       }
       alert.status = 'acknowledged';
-      res.json({ ok: true, id, status: alert.status });
+      res.json({ ok: true, id: rawIds[0], status: alert.status });
       return;
     }
-    const msg = launcherMessages.find((m) => m.id === id);
-    if (!msg) {
-      res.status(404).json({ ok: false, error: 'Mensaje no encontrado.' });
-      return;
+    let updated = 0;
+    for (const msgId of rawIds) {
+      const msg = launcherMessages.find((m) => m.id === msgId);
+      if (msg) {
+        if (!msg.readBy.includes(email)) {
+          msg.readBy.push(email);
+        }
+        updated += 1;
+      }
     }
-    if (!msg.readBy.includes(email)) {
-      msg.readBy.push(email);
-    }
-    res.json({ ok: true, id, isRead: true });
+    res.json({ ok: true, id: rawIds[0], ids: rawIds, updated, isRead: true });
   });
 
   app.post('/api/launcher/messages/send', express.json({ limit: '4mb' }), (req, res) => {
@@ -3616,6 +3924,215 @@ async function startServer() {
       res.status(502).json({ error: 'Error al generar análisis estadístico con IA: ' + msg.slice(0, 260) });
     }
   });
+
+  // --- Proxy de solo lectura para Central UTI Mindray (clave solo en servidor) ---
+  const utiMindrayClient = createUtiMindrayClientFromEnv({ cacheTtlMs: 5_000 });
+  const VALID_UTI_SECTIONS = new Set<UtiClinicalSection>([
+    'all',
+    'patient',
+    'stats',
+    'balance',
+    'orders',
+    'devices',
+    'imaging',
+  ]);
+
+  const parseQueryBool = (val: unknown): boolean | undefined => {
+    if (val === undefined || val === '') return undefined;
+    const s = String(val).trim().toLowerCase();
+    if (s === 'true' || s === '1') return true;
+    if (s === 'false' || s === '0') return false;
+    return undefined;
+  };
+
+  const parseQueryBed = (val: unknown): string | undefined => {
+    if (val === undefined) return undefined;
+    const s = String(val).trim().slice(0, 40);
+    if (!s) return undefined;
+    if (!/^[A-Za-z0-9_\-\s]+$/.test(s)) {
+      throw new UtiMindrayApiError({
+        code: 400,
+        error: 'INVALID_BED_ID',
+        message: 'Identificador de cama inválido.',
+      });
+    }
+    return s;
+  };
+
+  const parseQueryMode = (val: unknown): UtiMode | undefined => {
+    if (val === undefined || val === '') return undefined;
+    const s = String(val).trim().toUpperCase();
+    if (s === 'NORMAL' || s === 'INESTABLE') return s;
+    throw new UtiMindrayApiError({
+      code: 400,
+      error: 'INVALID_MODE_FILTER',
+      message: 'modeFilter debe ser NORMAL o INESTABLE.',
+    });
+  };
+
+  const parseQuerySection = (val: unknown): UtiClinicalSection | undefined => {
+    if (val === undefined || val === '') return undefined;
+    const s = String(val).trim().toLowerCase() as UtiClinicalSection;
+    if (VALID_UTI_SECTIONS.has(s)) return s;
+    throw new UtiMindrayApiError({
+      code: 400,
+      error: 'INVALID_SECTION',
+      message: 'Sección clínica inválida. Valores permitidos: all, patient, stats, balance, orders, devices, imaging.',
+    });
+  };
+
+  const parseQueryParamsList = (val: unknown): string | undefined => {
+    if (val === undefined || val === '') return undefined;
+    const cleaned = String(val)
+      .split(',')
+      .map((p) => p.trim())
+      .filter((p) => Boolean(p) && /^[A-Za-z0-9_.\-%/]+$/.test(p))
+      .slice(0, 64)
+      .join(',');
+    return cleaned || undefined;
+  };
+
+  const handleUtiMindrayRoute = (
+    handler: (req: express.Request) => Promise<unknown>
+  ): express.RequestHandler => {
+    return async (req, res) => {
+      const noCache = parseQueryBool(req.query.noCache) === true;
+      res.setHeader('Cache-Control', noCache ? 'no-store' : 'private, max-age=5');
+      try {
+        const result = await handler(req);
+        res.status(200).json(result);
+      } catch (err: unknown) {
+        if (err instanceof UtiMindrayApiError) {
+          const httpCode = err.code >= 400 && err.code < 600 ? err.code : 502;
+          res.status(httpCode).json({
+            ok: false,
+            status: 'error',
+            code: httpCode,
+            apiVersion: err.apiVersion || '1.0',
+            readOnly: true,
+            error: err.error,
+            message: err.message,
+          });
+          return;
+        }
+        res.status(502).json({
+          ok: false,
+          status: 'error',
+          code: 502,
+          readOnly: true,
+          error: 'PROXY_ERROR',
+          message: 'Error inesperado al consultar Central UTI Mindray.',
+        });
+      }
+    };
+  };
+
+  app.get(
+    '/api/uti-mindray/catalog',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getCatalog({ noCache: parseQueryBool(req.query.noCache) })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/health',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getHealth({ noCache: parseQueryBool(req.query.noCache) })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/all',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getAll({
+        includeNetwork: false,
+        includeTvs: parseQueryBool(req.query.includeTvs),
+        includeVitals: parseQueryBool(req.query.includeVitals),
+        includeClinical: parseQueryBool(req.query.includeClinical),
+        includeEcgWave: parseQueryBool(req.query.includeEcgWave),
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/beds',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getBeds({
+        bed: parseQueryBed(req.query.bed),
+        activeOnly: parseQueryBool(req.query.activeOnly),
+        occupiedOnly: parseQueryBool(req.query.occupiedOnly),
+        modeFilter: parseQueryMode(req.query.modeFilter),
+        includeVitals: parseQueryBool(req.query.includeVitals),
+        includeClinical: parseQueryBool(req.query.includeClinical),
+        includeEcgWave: parseQueryBool(req.query.includeEcgWave),
+        includeNetwork: false,
+        params: parseQueryParamsList(req.query.params),
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/beds/:bedId',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getBed(parseQueryBed(req.params.bedId) || '', {
+        includeVitals: parseQueryBool(req.query.includeVitals),
+        includeClinical: parseQueryBool(req.query.includeClinical),
+        includeEcgWave: parseQueryBool(req.query.includeEcgWave),
+        includeNetwork: false,
+        params: parseQueryParamsList(req.query.params),
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/vitals',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getVitals({
+        bed: parseQueryBed(req.query.bed),
+        activeOnly: parseQueryBool(req.query.activeOnly),
+        occupiedOnly: parseQueryBool(req.query.occupiedOnly),
+        modeFilter: parseQueryMode(req.query.modeFilter),
+        params: parseQueryParamsList(req.query.params),
+        includeEcgWave: parseQueryBool(req.query.includeEcgWave),
+        includeNetwork: false,
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/clinical',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getClinical({
+        bed: parseQueryBed(req.query.bed),
+        section: parseQuerySection(req.query.section),
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/pending-adt',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getPendingAdt(parseQueryBed(req.query.bed), {
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
+
+  app.get(
+    '/api/uti-mindray/config',
+    handleUtiMindrayRoute((req) =>
+      utiMindrayClient.getConfig({
+        includeNetwork: false,
+        includeTvs: parseQueryBool(req.query.includeTvs),
+        noCache: parseQueryBool(req.query.noCache),
+      })
+    )
+  );
 
   app.get('/api/gas/preview', (req, res) => {
     const indexPath = path.resolve(gasDir, 'Index.html');

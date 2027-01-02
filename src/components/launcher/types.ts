@@ -13,6 +13,8 @@ export interface LauncherConfig {
   primaryColor: string;
   accentColor: string;
   notifyOnAuthRequest: boolean;
+  notifyOnNewPatient: boolean;
+  notifyOnMessage: boolean;
   autoLaunchOnBoot: boolean;
   gasApiUrl: string;
 }
@@ -29,6 +31,8 @@ export interface LauncherPatientPreview {
   attendingDoctor?: string;
   doctorPhone?: string;
   companionPhone?: string;
+  careLevel?: string;
+  telemetryBedUrl?: string;
 }
 
 export interface DutyStaffMember {
@@ -112,6 +116,8 @@ export interface LauncherSummaryResponse {
   dutyStaff?: DutyStaffMember[];
   staffContacts?: DutyStaffMember[];
   patientsPreview: LauncherPatientPreview[];
+  telemetryUrl?: string;
+  dutyRefreshedAt?: string;
   serverTime: string;
 }
 
@@ -140,6 +146,8 @@ export const DEFAULT_LAUNCHER_CONFIG: LauncherConfig = {
   primaryColor: '#0B2D52',
   accentColor: '#0D9488',
   notifyOnAuthRequest: true,
+  notifyOnNewPatient: true,
+  notifyOnMessage: true,
   autoLaunchOnBoot: false,
   gasApiUrl: '',
 };
